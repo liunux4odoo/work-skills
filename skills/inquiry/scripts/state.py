@@ -32,6 +32,15 @@ AXES_KEYS = ("round", "events_since_freeze", "attacks_total", "hits_total",
 AXES_KEYS_V1 = ("round", "budget_used", "counterexample_hit_rate")
 AMEND_KEYS = ("rationale", "signal", "unfreeze_action", "window_events", "window_note")
 EVIDENCE_META = ("ts", "cmd")
+
+# 会话图的边类型注册表：每个 kind 必须声明这两格，否则不知道它该不该核
+KIND_POLICY = {
+    "depends": {"transitive": True, "severity": "error",
+                "desc": "父框某元素/断言成立的必要条件；跟着闭包，破了就红"},
+    "reference": {"transitive": False, "severity": "warn",
+                  "desc": "我去看过，供参考；不跟着闭包，只提示悬空"},
+}
+DEPTH_CAP = 3
 ATTACK_IDS = (
     "a1_misplacement",
     "a2_absurd_premise",
@@ -189,6 +198,114 @@ def evidence_paths(sdir: Path) -> list:
     if not ed.is_dir():
         return []
     return sorted(p for p in ed.iterdir() if p.is_file())
+
+
+# ---------------------------------------------------------------- 会话图（外置账本）
+
+
+def current_links(sdir: Path) -> list:
+    """折叠日志里的 link_added / link_revoked，得到当前生效的出边。
+
+    边不落 frame.json，也不落独立的 links 文件——它们就是日志事件。
+    这样哈希链自动覆盖账本，「随时可改」＝追加一条撤销，而不是就地改写。
+    """
+    live = {}
+    for e in _read_log_at(sdir):
+        op, p = e.get("op"), (e.get("payload") or {})
+        lid = p.get("link")
+        if not lid:
+            continue
+        if op == "link_added":
+            live[lid] = dict(p, seq=e.get("seq"), ts=e.get("ts"))
+        elif op == "link_revoked":
+            live.pop(lid, None)
+    return [live[k] for k in sorted(live)]
+
+
+def _session_dir(sdir: Path, name: str) -> Path:
+    return sdir.parent / name
+
+
+def _target_state(sdir: Path, lk: dict) -> tuple:
+    """拉式读取目标会话，回答「这条边今天还成立吗」。不写任何目标目录。"""
+    t = _session_dir(sdir, lk.get("to_session") or "")
+    if not t.is_dir():
+        return "dangling", f"目标会话不存在: {lk.get('to_session')}"
+    tf = t / "frame.json"
+    if not tf.exists():
+        return "dangling", "目标会话缺 frame.json"
+    try:
+        tfm = json.loads(tf.read_text(encoding="utf-8"))
+    except Exception:
+        return "dangling", "目标 frame.json 读不出来"
+    if not tfm.get("delivered_at"):
+        return "pending", "目标会话尚未交付"
+    if tfm.get("state") != "frozen":
+        return "broken", f"目标 state={tfm.get('state')}（交付后被解冻或撤销批准）"
+    sp = t / "solution.json"
+    if not sp.exists():
+        return "broken", "目标会话缺 solution.json"
+    want = tfm.get("delivered_sha256")
+    if want:
+        got = hashlib.sha256(sp.read_bytes()).hexdigest()
+        if got != want:
+            return "broken", "目标 solution.json 在交付后被改动（指纹不符）"
+    claim = lk.get("to_claim")
+    if claim:
+        try:
+            sol = json.loads(sp.read_text(encoding="utf-8"))
+        except Exception:
+            return "dangling", "目标 solution.json 读不出来"
+        if claim not in [c.get("id") for c in (sol.get("claims") or [])]:
+            return "dangling", f"目标断言 {claim} 在交付内容里不存在"
+    return "satisfied", ""
+
+
+def _reaches(sdir: Path, name: str, seen=None) -> bool:
+    """沿 depends 边 DFS，判断能否走到 name（用于加边时的环检测）。"""
+    if sdir.name == name:
+        return True
+    seen = seen or set()
+    if sdir.name in seen:
+        return False
+    seen.add(sdir.name)
+    for lk in current_links(sdir):
+        if lk.get("kind") != "depends":
+            continue
+        t = _session_dir(sdir, lk.get("to_session") or "")
+        if t.is_dir() and _reaches(t, name, seen):
+            return True
+    return False
+
+
+def evaluate_links(sdir: Path, depth: int = 0, seen=None, via: str = "") -> list:
+    """拉式校验：本会话所有出边 + depends 的传递闭包（depth ≤ DEPTH_CAP）。
+
+    reference 不跟随——它是阅读痕迹，不是义务。
+    """
+    seen = set(seen or ()) 
+    out = []
+    for lk in current_links(sdir):
+        kind = lk.get("kind")
+        st, detail = _target_state(sdir, lk)
+        out.append({"link": lk.get("link"), "kind": kind, "to": lk.get("to_session"),
+                    "claim": lk.get("to_claim"), "src": lk.get("from_element"),
+                    "state": st, "detail": detail, "depth": depth, "via": via})
+        if not KIND_POLICY.get(kind, {}).get("transitive"):
+            continue
+        target = _session_dir(sdir, lk.get("to_session") or "")
+        if not target.is_dir() or target.name in seen:
+            continue
+        if depth + 1 > DEPTH_CAP:
+            out.append({"link": lk.get("link"), "kind": kind, "to": lk.get("to_session"),
+                        "claim": lk.get("to_claim"), "src": lk.get("from_element"),
+                        "state": "too_deep",
+                        "detail": f"依赖链已超 {DEPTH_CAP} 层（{via}{lk.get('link')}）",
+                        "depth": depth + 1, "via": via})
+            continue
+        out += evaluate_links(target, depth + 1, seen | {sdir.name},
+                              via=(via + "→" if via else "") + (lk.get("to_session") or ""))
+    return out
 
 
 def _supports_of(p: Path) -> list:
@@ -459,6 +576,31 @@ def check_frame(d: str, frame, final: bool = False) -> tuple:
                 errs.append(f"I12 证据 {p.name} 声明了 supports 却没有 measure 事件（不知道何时由谁产出）")
 
     errs += check_chain(d)
+
+    # ---- I16：会话图的拉式校验（depends 走闭包算红，reference 只提示）
+    try:
+        rows = evaluate_links(sdir)
+    except SystemExit:
+        raise
+    for r in rows:
+        kp = KIND_POLICY.get(r["kind"] or "")
+        tgt = (r["to"] or "") + (("#" + r["claim"]) if r.get("claim") else "")
+        tag = f"I16 {r['link']}({r['kind']} → {tgt})"
+        if r["depth"]:
+            tag += f"[{r['depth']} 层, 经 {r['via']}]"
+        if not kp:
+            errs.append(tag + f": 未知 kind {r['kind']!r}（必须在 KIND_POLICY 里声明 transitive/severity）")
+            continue
+        if r["state"] == "satisfied":
+            continue
+        if kp["severity"] == "error":
+            if r["state"] == "pending" and not final:
+                warns.append(f"W {tag}: {r['detail']}（交付时会变成错误）")
+            else:
+                errs.append(f"{tag}: {r['detail']}")
+        else:
+            warns.append(f"W {tag}: {r['detail']}（reference 不影响交付）")
+
     return errs, warns
 
 
@@ -830,7 +972,7 @@ def cmd_deliver(a):
         die(f"只有 frozen 能交付（当前 {f.get('state')}）")
     if f.get("delivered_at"):
         die(f"已交付过（{f['delivered_at']}）")
-    errs, warns = check_frame(a.dir, f)
+    errs, warns = check_frame(a.dir, f, final=True)
     e2, w2 = check_final(a.dir, f, require_delivered=False)
     errs += e2
     warns += w2
@@ -841,16 +983,123 @@ def cmd_deliver(a):
         die("先修掉上面这些再交付")
     for w in warns:
         print(w)
+    sp = paths(a.dir)[3]
     f["delivered_at"] = now()
     f["delivered_note"] = a.note or ""
+    f["delivered_sha256"] = hashlib.sha256(sp.read_bytes()).hexdigest()
     save_json(paths(a.dir)[1], f)
-    append_log(a.dir, "main", "delivered", {"note": a.note or ""})
-    print(f"已交付 {f['delivered_at']}（终检 {len(errs)} 错 0 项）")
+    append_log(a.dir, "main", "delivered",
+               {"note": a.note or "", "sha256": f["delivered_sha256"]})
+    print(f"已交付 {f['delivered_at']}（终检 0 错，solution sha={f['delivered_sha256'][:12]}…）")
+
+
+def cmd_link(a):
+    """挂一条出边。边是日志事件，不是 frame 字段。"""
+    f = load_frame(a.dir)
+    sdir = paths(a.dir)[0]
+    if a.kind not in KIND_POLICY:
+        die("kind 必须是: " + " / ".join(KIND_POLICY))
+    if not a.to:
+        die("--to 必填，形如 <session> 或 <session>#C1")
+    to, _, claim = a.to.partition("#")
+    t = _session_dir(sdir, to)
+    if not t.is_dir():
+        die(f"目标会话不存在: {to}（先 init --session {to}；悬空的边不挂）")
+    if to == sdir.name:
+        die("不能指向自己（自环）")
+    vals = [e.get("id") for e in (f.get("elements") or [])]
+    if a.from_element and a.from_element not in vals:
+        die(f"框里没有元素 {a.from_element}")
+    if claim and not (t / "solution.json").exists():
+        print(f"注意：{to} 还没有 solution.json，断言 {claim} 暂无法核对（会显示 pending/dangling）")
+    if a.kind == "depends" and _reaches(t, sdir.name):
+        die(f"会形成 depends 环：{to} 的依赖链已经绕回 {sdir.name}")
+    all_added = [e for e in _read_log_at(sdir) if e.get("op") == "link_added"]
+    lid = a.id or f"L{len(all_added) + 1}"
+    if any((e.get("payload") or {}).get("link") == lid for e in all_added):
+        die(f"链接 id 已用过: {lid}（撤销的 id 也不复用）")
+    append_log(a.dir, "designer", "link_added",
+               {"link": lid, "kind": a.kind, "to_session": to, "to_claim": claim or None,
+                "from_element": a.from_element, "note": a.note or ""})
+    print(f"{lid} 已挂：{sdir.name} --{a.kind}--> {to}" + (f"#{claim}" if claim else ""))
+    if a.kind == "depends":
+        st, detail = _target_state(sdir, {"to_session": to, "to_claim": claim})
+        print(f"  当前拉取结果: {st}" + (f"（{detail}）" if detail else ""))
+        if f.get("state") == "frozen" and st != "satisfied":
+            print("  注意：frozen 下挂着未满足的 depends，本会话 check 会红——"
+                  "这是故意的：要么让子框交付，要么先 unfreeze。")
+
+
+def cmd_unlink(a):
+    """撤销一条边。撤销＝追加一条事件，不就地删行。"""
+    sdir = paths(a.dir)[0]
+    live = current_links(sdir)
+    if not any(x.get("link") == a.id for x in live):
+        die(f"没有生效中的链接 {a.id}" + ("（已撤销过？）" if any(
+            (e.get("payload") or {}).get("link") == a.id
+            for e in _read_log_at(sdir) if e.get("op") == "link_revoked") else ""))
+    append_log(a.dir, "designer", "link_revoked",
+               {"link": a.id, "reason": a.reason or ""})
+    print(f"{a.id} 已撤销（历史仍可查：link_added 与 link_revoked 都在日志里）")
+
+
+def cmd_links(a):
+    sdir = paths(a.dir)[0]
+    if a.refs_to:
+        t = _session_dir(sdir, a.refs_to)
+        if not t.is_dir():
+            die(f"找不到会话: {a.refs_to}")
+        rows = []
+        for sk in sorted(x for x in sdir.parent.iterdir() if x.is_dir()):
+            for lk in current_links(sk):
+                if lk.get("to_session") == a.refs_to:
+                    rows.append((sk.name, lk))
+        if not rows:
+            print(f"没有会话指向 {a.refs_to}")
+            return
+        for name, lk in rows:
+            print(f"{name:40} {lk.get('link'):5} {lk.get('kind'):10} "
+                  f"{(lk.get('to_claim') or ''):8} {lk.get('note') or ''}")
+        return
+    rows = evaluate_links(sdir)
+    if not rows:
+        print("没有出边")
+        return
+    print(f"{'id':5} {'kind':10} {'目标':34} {'层级':5} {'状态':10} 说明")
+    for r in rows:
+        tgt = (r["to"] or "") + (("#" + r["claim"]) if r.get("claim") else "")
+        print(f"{r['link']:5} {r['kind']:10} {tgt:34} {r['depth']:<5} {r['state']:10} "
+              f"{r['detail'] or ''}")
+
+
+def cmd_verify(a):
+    """只读体检：已交付的结论，它依赖的东西今天还成立吗。不写日志、不改状态。"""
+    f = load_frame(a.dir)
+    sdir = paths(a.dir)[0]
+    if not f.get("delivered_at"):
+        print("提示：本会话尚未交付；verify 对未交付结论只反映当前状态")
+    rows = evaluate_links(sdir)
+    deps = [r for r in rows if r["kind"] == "depends"]
+    if not deps:
+        print("没有 depends 边，无需校验" + (f"（有 {len(rows)} 条 reference）" if rows else ""))
+        return
+    bad = [r for r in deps if r["state"] in ("broken", "dangling", "too_deep")]
+    pend = [r for r in deps if r["state"] == "pending"]
+    for r in deps:
+        mark = {"satisfied": "✓", "pending": "…", "dangling": "✗", "broken": "✗",
+                "too_deep": "✗"}[r["state"]]
+        print(f"{mark} {r['link']} → {r['to']}"
+              + (f"#{r['claim']}" if r.get("claim") else "")
+              + f"  [{r['state']}]" + (f" {r['detail']}" if r["detail"] else ""))
+    if bad:
+        print(f"依赖链已断（{len(bad)} 条）：本会话的结论不能再当作成立")
+        raise SystemExit(1)
+    print(f"依赖仍成立" + (f"（{len(pend)} 条仍在等目标交付）" if pend else ""))
 
 
 def cmd_check(a):
     f = load_frame(a.dir)
-    errs, warns = check_frame(a.dir, f)
+    errs, warns = check_frame(a.dir, f, final=a.final)
     if a.final:
         e2, w2 = check_final(a.dir, f, require_delivered=not a.pre_delivery)
         errs += e2
@@ -879,6 +1128,10 @@ def cmd_status(a):
     print(f"分诊: {tri.get('verdict')}" + (f"（裁决者: {tri.get('arbiter')}）" if tri.get("arbiter") else ""))
     print(f"框元素: {len(els)}  given={cnt['given']} verify={cnt['verify']} questionable={cnt['questionable']}")
     print(f"关系: {len(f.get('relations') or [])}")
+    lks = current_links(paths(a.dir)[0])
+    if lks:
+        dep = sum(1 for x in lks if x.get("kind") == "depends")
+        print(f"出边: {len(lks)}（depends={dep} reference={len(lks) - dep}）")
     if cur:
         ax = cur.get("axes") or {}
         print(f"当前冻结: {cur.get('id')} (批准={cur.get('approved_by') or '待批'})")
@@ -944,6 +1197,17 @@ def cmd_render(a):
     out.append("\n## 已知反例\n")
     for x in sol.get("known_counterexamples") or []:
         out.append(f"- {x}")
+    lrows = evaluate_links(sdir_of)
+    if lrows:
+        out.append("\n## 依赖与参考\n")
+        for r in lrows:
+            tgt = (r["to"] or "") + (("#" + r["claim"]) if r.get("claim") else "")
+            tag = {"satisfied": "成立", "pending": "待交付", "dangling": "悬空",
+                   "broken": "已失效", "too_deep": "链过深"}[r["state"]]
+            out.append(f"- `{r['link']}` **{r['kind']}** → `{tgt}`｜{tag}"
+                       + (f"（{r['detail']}）" if r["detail"] else "")
+                       + (f"｜拉取时经 {r['via']}" if r["depth"] else ""))
+        out.append("\n> depends 破一条，本结论就不再成立；reference 只是阅读痕迹，不影响交付。")
     suf = sol.get("sufficiency") or {}
     out.append("\n## 充分性自评\n")
     out.append(f"- 边际收益（仅框内有效）: {suf.get('marginal_gain')}")
@@ -1076,6 +1340,34 @@ def build_parser():
     q.add_argument("--dir", default=".")
     q.add_argument("--session", help="会话名（可唯一前缀）；init 时表示新建会话名")
     q.set_defaults(func=cmd_status)
+
+    q = s.add_parser("links")
+    q.add_argument("--dir", default=".")
+    q.add_argument("--session", help="会话名（可唯一前缀）；init 时表示新建会话名")
+    q.add_argument("--refs-to", help="反过来看：谁指向了这个会话")
+    q.set_defaults(func=cmd_links)
+
+    q = s.add_parser("link")
+    q.add_argument("--dir", default=".")
+    q.add_argument("--session", help="会话名（可唯一前缀）；init 时表示新建会话名")
+    q.add_argument("--to", required=True, help="目标会话，可带断言: <session>#C1")
+    q.add_argument("--kind", default="depends", choices=sorted(KIND_POLICY))
+    q.add_argument("--from-element", default=None, help="这条边支撑本框的哪个元素")
+    q.add_argument("--id", default=None, help="链接 id（默认 L1, L2…）")
+    q.add_argument("--note", default="")
+    q.set_defaults(func=cmd_link)
+
+    q = s.add_parser("unlink")
+    q.add_argument("--dir", default=".")
+    q.add_argument("--session", help="会话名（可唯一前缀）；init 时表示新建会话名")
+    q.add_argument("--id", required=True)
+    q.add_argument("--reason", default="")
+    q.set_defaults(func=cmd_unlink)
+
+    q = s.add_parser("verify")
+    q.add_argument("--dir", default=".")
+    q.add_argument("--session", help="会话名（可唯一前缀）；init 时表示新建会话名")
+    q.set_defaults(func=cmd_verify)
 
     q = s.add_parser("attacks")
     q.set_defaults(func=cmd_attacks)

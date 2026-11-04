@@ -94,7 +94,8 @@
     }
   ],
   "delivered_at": "ISO8601 | null",
-  "delivered_note": ""
+  "delivered_note": "",
+  "delivered_sha256": "交付那一刻 solution.json 的指纹 | null"
 }
 ```
 
@@ -120,6 +121,8 @@
 | I12 | 每个 `measure` 事件的 `sha256` 必须与文件当前指纹一致；声明了 `supports` 的证据必须有 `measure` 事件 | 证据被改过，追溯链就断了 |
 | I13 | （`--final`）`sufficiency.refutation` 必须是 `{seq_from, seq_to, attacks, hits}`，且数字与日志重算一致 | 「我构造了 N 次推翻尝试」必须能被别人数出来 |
 | I14 | （`--final`）必须已 `deliver` | 「跑完」和「交付」必须可区分 |
+| I15 | 审计判 `fail` 时，已生效的冻结必须**立刻**转为 `freeze_pending` 并清空 `approved_by`/`audit_ref`，记 `invalidated` 事件 | 命中之后还挂着「已批准」，等于命中不产生后果 |
+| I16 | 会话图出边必须可拉取：`depends` 走传递闭包（≤3 层），任一条 `dangling`/`broken`/`too_deep` 判错；`reference` 不传递，只警告；`pending` 在 framing 下警告、终检时判错；`kind` 必须存在于注册表 | 「依赖子框」如果没人核，就只是措辞——和 `refutability` 是同一类病 |
 
 ---
 
@@ -129,7 +132,7 @@
 
 ```json
 {"seq": 1, "ts": "ISO8601", "actor": "main|designer|executor|auditor",
- "op": "init|triage|freeze_proposed|amend|measure|audit|freeze_approved|invalidated|unfrozen|delivered|note",
+ "op": "init|triage|freeze_proposed|amend|measure|audit|freeze_approved|invalidated|unfrozen|link_added|link_revoked|delivered|note",
  "payload": {}, "prev": "上一行的 hash | null", "hash": "sha256(canonical(entry 去掉 hash))"}
 ```
 
@@ -184,6 +187,84 @@
 - 每个元素挂着来源 → 落点可追溯
 
 **少了 `elements`，答案和证据就只是并列的两个东西**，评估时无法验证「这句话凭什么」。这是本技能存在的核心理由之一。
+
+---
+
+## 会话图（跨会话的边）
+
+`frame.json` 只有一层元素，会话之间**没有嵌套**。层级不在框里，而在会话之间的
+边上——每个会话仍是扁平的框 + 唯一的冻结链，审查单位始终等于冻结单位。
+
+### 边是日志事件，不是字段
+
+边存进 `log.jsonl`，不存 `frame.json`，也不另立 `links.json` 文件：
+
+```json
+{"op": "link_added",  "payload": {"link": "L1", "kind": "depends",
+  "to_session": "20261104-1347-xxx", "to_claim": "C2",
+  "from_element": "E3", "note": "这条边支撑 E3"}}
+{"op": "link_revoked", "payload": {"link": "L1", "reason": "该依赖不再必要"}}
+```
+
+为什么是事件而不是字段：**「可随时修改」必须同时是「可追溯修改」**。就地改一个
+`links` 数组会绕过哈希链，于是「这张图的现状」变成不可验证的。改成追加一条
+`link_revoked`，现状＝按顺序折叠得到的视图，历史仍逐条可查。
+
+链接 id（`L1`、`L2`…）**撤销后不复用**——复用一个 id 会让「这条边当初是什么」
+失去唯一指称。
+
+### kind 注册表（两格契约）
+
+| kind | transitive | severity | 含义 |
+|---|---|---|---|
+| `depends` | ✓ | error | 我这条结论成立的必要条件；跟着闭包，破了就红 |
+| `reference` | ✗ | warn | 我去看过、供参考；不跟闭包，破了只提示 |
+
+新增 kind 必须**当场声明这两格**，否则 `link` 直接拒收。这不是格式要求：不声明
+「要不要跟闭包」「破了算不算红」，这个 kind 就没法被脚本核——又回到了「核不了
+的档位等于措辞」。
+
+### 拉取校验（读，不写）
+
+`check` / `links` / `verify` 都**去目标会话里读**当前状态，不信任加边那一刻的快照：
+
+| 结果 | 判据 | `depends` | `reference` |
+|---|---|---|---|
+| `satisfied` | 目标已 `delivered`、`state=frozen`、`solution.json` 指纹与 `delivered_sha256` 一致、（若指定）断言存在 | 通过 | 通过 |
+| `pending` | 目标存在但未交付 | framing 下警告，终检判错 | 警告 |
+| `dangling` | 目标会话 / 断言不存在 | 判错 | 警告 |
+| `broken` | 已交付但事后被解冻、或 `solution.json` 被改动 | 判错 | 警告 |
+| `too_deep` | 闭包超过 3 层 | 判错 | —（不传递） |
+
+**为什么 `broken` 要分「被解冻」和「被改动」两种**：交付是快照。子框交付后如果
+又 `unfreeze` 改框，它原来的结论就不再成立；如果 `solution.json` 被直接改写，
+指纹立刻对不上。两种都得算断链，否则「交付」只是「某个时刻看起来交付了」。
+
+**为什么 `pending` 要区分阶段**：framing 时先挂依赖、再让子框交付，是正常节奏；
+但如果一路带着 `pending` 走到 `deliver`，那就是拿没验证的东西当已验证。所以同一
+个状态在 framing 下警告、在终检时判错。
+
+### 环与深度
+
+- `link add` 时在 `depends` 子图上做 DFS 环检测，成环直接拒收——不把递归爆栈留给
+  `check`。`reference` 不参与环检测（它不进闭包，A→B、B→A 同时存在也不构成环）。
+- 闭包深度上限 `DEPTH_CAP = 3`。理由是**成本乘法**不是性能：每层都要读目标目录、
+  算指纹，3 层已经是 8 倍量级的读，再深就该拆成显式会话而不是更长的链。
+
+### `verify`：交付之后谁来看
+
+`deliver` 之后没有任何东西会主动重跑校验。`verify` 是**只读**的重放：
+
+```
+python3 <skill>/scripts/state.py verify --dir . --session 20261104-1347-xxx
+```
+
+它按当前磁盘状态重算所有 `depends`（含闭包），有断链则退出码 1，且**不写任何
+东西**（不动日志、不改状态）。这让「已交付结论是否仍成立」变成一个可以随时问的
+问题，而不是靠人记得回头看。
+
+它的局限要写明白：**没人跑就等于没做。** 没有定时任务、没有守护进程，`verify`
+只在你调用时生效。
 
 ---
 

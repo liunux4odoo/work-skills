@@ -506,3 +506,246 @@ def test_no_session_yet_errors(tmp_path):
     r = run(tmp_path, "status")
     assert r.returncode != 0
     assert "没有会话" in r.stderr
+
+
+# ---------------------------------------------------------------- 会话图：边、闭包、拉取校验
+
+
+def sdir_of(tmp, name):
+    return tmp / ".inquiry" / "sessions" / name
+
+
+def rs(tmp, session, *args):
+    """在指定会话上执行命令（不靠 active 指针）。"""
+    return run(tmp, *args, "--session", session)
+
+
+def last_seq_at(d):
+    lines = (d / "log.jsonl").read_text(encoding="utf-8").splitlines()
+    return json.loads([x for x in lines if x.strip()][-1])["seq"]
+
+
+def make_ready(tmp, name, deps=()):
+    """建一个能冻结的会话：init + triage + 元素（可选先挂出边）。"""
+    r = rs(tmp, name, "init", "--question", "子问题 " + name)
+    assert r.returncode == 0, r.stderr
+    r = rs(tmp, name, "triage", "--verdict", "construct", "--reason", "无外部裁决者")
+    assert r.returncode == 0, r.stderr
+    p = sdir_of(tmp, name) / "frame.json"
+    d = json.loads(p.read_text(encoding="utf-8"))
+    d["elements"] = ELEMENTS
+    p.write_text(json.dumps(d, ensure_ascii=False, indent=2), encoding="utf-8")
+    ed = sdir_of(tmp, name) / "evidence"
+    ed.mkdir(parents=True, exist_ok=True)
+    (ed / "e1.json").write_text(json.dumps(
+        {"ts": "2026-11-04T12:00:00+08:00", "cmd": "python3 evidence/gen.py",
+         "env": "py3.12", "supports": ["E1"], "data": {"n": 1}}, ensure_ascii=False), encoding="utf-8")
+    r = rs(tmp, name, "measure", "--evidence", "evidence/e1.json",
+           "--cmd", "python3 evidence/gen.py", "--env", "py3.12")
+    assert r.returncode == 0, r.stderr
+    for to, kind in deps:
+        r = rs(tmp, name, "link", "--to", to, "--kind", kind)
+        assert r.returncode == 0, r.stderr
+    return sdir_of(tmp, name)
+
+
+def deliver_full(tmp, name, deps=()):
+    """把一个会话一路走完到 delivered：冻→审→批→写 solution→交付。"""
+    d = make_ready(tmp, name, deps)
+    r = rs(tmp, name, "freeze", "--rationale", "元素已齐", "--window-events", "50",
+           "--signal", "E2 出现支持方案 B 的证据", "--unfreeze-action", "回到 framing 重画")
+    assert r.returncode == 0, r.stderr
+    atk = []
+    for aid in ATTACK_IDS:
+        atk += ["--attack", aid + ":miss"]
+    r = rs(tmp, name, "audit", "--result", "pass", *atk)
+    assert r.returncode == 0, r.stderr
+    r = rs(tmp, name, "approve")
+    assert r.returncode == 0, r.stderr
+    (d / "a.md").write_text("资料来源", encoding="utf-8")
+    sol = {"claims": [{"id": "C1", "text": "方案 A 更便宜", "elements": ["E2"],
+                       "sources": [{"ref": "a.md", "at": "2026-11-02", "trust": "medium"}],
+                       "counterexamples": ["样本仅覆盖一年"]}],
+           "boundary": ["仅在年请求量低于 10 万时成立"],
+           "known_counterexamples": ["峰值流量下成本优势消失"],
+           "sufficiency": {"marginal_gain": "连续两轮未改变元素状态",
+                           "refutability": "跑了 1 轮 9 条攻击，0 命中",
+                           "transferable": "材料与方法已落盘",
+                           "refutation": {"seq_from": 1, "seq_to": last_seq_at(d),
+                                          "attacks": 9, "hits": 0}}}
+    (d / "solution.json").write_text(json.dumps(sol, ensure_ascii=False, indent=2),
+                                     encoding="utf-8")
+    r = rs(tmp, name, "deliver", "--note", "ok")
+    assert r.returncode == 0, r.stdout + r.stderr
+    return d
+
+
+def test_link_to_missing_session_is_rejected(tmp_path):
+    """悬空的边不许在出生时就挂上——那多半是名字打错，不是衰减。"""
+    make_ready(tmp_path, "p")
+    r = rs(tmp_path, "p", "link", "--to", "nope")
+    assert r.returncode == 2
+    assert "目标会话不存在" in r.stderr
+
+
+def test_link_rejects_self_and_depends_cycle(tmp_path):
+    make_ready(tmp_path, "p")
+    make_ready(tmp_path, "q")
+    assert rs(tmp_path, "p", "link", "--to", "p").returncode == 2
+    assert rs(tmp_path, "p", "link", "--to", "q").returncode == 0
+    r = rs(tmp_path, "q", "link", "--to", "p")
+    assert r.returncode == 2
+    assert "环" in r.stderr
+
+
+def test_reference_is_exempt_from_cycle_check(tmp_path):
+    """reference 不进闭包，A→B 与 B→A 同时存在也不构成环。"""
+    make_ready(tmp_path, "p")
+    make_ready(tmp_path, "q")
+    assert rs(tmp_path, "p", "link", "--to", "q", "--kind", "reference").returncode == 0
+    assert rs(tmp_path, "q", "link", "--to", "p", "--kind", "reference").returncode == 0
+
+
+def test_unknown_kind_is_rejected(tmp_path):
+    """kind 注册表是硬契约：没声明是否传递 / 破了算不算红的类型不许挂。"""
+    make_ready(tmp_path, "p")
+    make_ready(tmp_path, "q")
+    r = rs(tmp_path, "p", "link", "--to", "q", "--kind", "borrows")
+    assert r.returncode == 2
+    assert "kind" in r.stderr.lower() or "invalid choice" in r.stderr
+
+
+def test_depends_pending_warns_then_final_errors(tmp_path):
+    """目标没交付：framing 阶段只警告，终检时变错误。"""
+    make_ready(tmp_path, "p")
+    make_ready(tmp_path, "t")
+    assert rs(tmp_path, "p", "link", "--to", "t").returncode == 0
+    r = rs(tmp_path, "p", "check")
+    assert r.returncode == 0, r.stdout
+    assert "I16" in r.stdout and "交付时会变成错误" in r.stdout
+    r = rs(tmp_path, "p", "check", "--final", "--pre-delivery")
+    assert r.returncode == 1
+    assert "I16" in r.stdout
+
+
+def test_depends_satisfied_only_after_target_delivered(tmp_path):
+    deliver_full(tmp_path, "t")
+    d = deliver_full(tmp_path, "p", deps=[("t", "depends")])
+    f = json.loads((d / "frame.json").read_text(encoding="utf-8"))
+    assert f["delivered_at"] and f["delivered_sha256"]
+    r = rs(tmp_path, "p", "check", "--final")
+    assert r.returncode == 0, r.stdout
+
+
+def test_depends_broken_after_target_unfrozen(tmp_path):
+    """交付后再解冻：父框立刻变红，不需要人记得去看。"""
+    deliver_full(tmp_path, "t")
+    deliver_full(tmp_path, "p", deps=[("t", "depends")])
+    r = rs(tmp_path, "t", "unfreeze", "--reason", "a3 命中")
+    assert r.returncode == 0, r.stderr
+    r = rs(tmp_path, "p", "check")
+    assert r.returncode == 1
+    assert "I16" in r.stdout and "交付后被解冻" in r.stdout
+
+
+def test_depends_broken_when_target_solution_edited(tmp_path):
+    """交付即快照：目标 solution 事后被改一个字，指纹就对不上。"""
+    deliver_full(tmp_path, "t")
+    deliver_full(tmp_path, "p", deps=[("t", "depends")])
+    sp = sdir_of(tmp_path, "t") / "solution.json"
+    sp.write_text(sp.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+    r = rs(tmp_path, "p", "check")
+    assert r.returncode == 1
+    assert "指纹不符" in r.stdout
+
+
+def test_reference_pending_only_warns(tmp_path):
+    """reference 是阅读痕迹，不承担交付义务；目标没交付也只提示。"""
+    make_ready(tmp_path, "t")
+    deliver_full(tmp_path, "p", deps=[("t", "reference")])
+    r = rs(tmp_path, "p", "check", "--final")
+    assert r.returncode == 0, r.stdout
+    assert "reference 不影响交付" in r.stdout
+
+
+def test_reference_to_deleted_session_still_warns(tmp_path):
+    import shutil
+    deliver_full(tmp_path, "t")
+    d = deliver_full(tmp_path, "p", deps=[("t", "reference")])
+    shutil.rmtree(sdir_of(tmp_path, "t"))
+    r = rs(tmp_path, "p", "check", "--final")
+    assert r.returncode == 0, r.stdout
+    assert "悬空" in r.stdout or "目标会话不存在" in r.stdout
+
+
+def test_unlink_revokes_and_clears_error(tmp_path):
+    deliver_full(tmp_path, "t")
+    deliver_full(tmp_path, "p", deps=[("t", "depends")])
+    rs(tmp_path, "t", "unfreeze", "--reason", "x")
+    assert rs(tmp_path, "p", "check").returncode == 1
+    r = rs(tmp_path, "p", "unlink", "--id", "L1", "--reason", "该依赖不再必要")
+    assert r.returncode == 0, r.stderr
+    assert rs(tmp_path, "p", "check").returncode == 0
+    logs = [json.loads(x) for x in
+            (sdir_of(tmp_path, "p") / "log.jsonl").read_text(encoding="utf-8").splitlines() if x.strip()]
+    ops = [e["op"] for e in logs]
+    assert "link_added" in ops and "link_revoked" in ops   # 撤销是追加，不是删行
+
+
+def test_depends_depth_cap(tmp_path):
+    """闭包跟着走，但不许无限跟——超过 3 层就报链过深。"""
+    for n in ("t1", "t2", "t3", "t4", "p"):
+        make_ready(tmp_path, n)
+    for a, b in (("p", "t1"), ("t1", "t2"), ("t2", "t3"), ("t3", "t4")):
+        assert rs(tmp_path, a, "link", "--to", b).returncode == 0
+    r = rs(tmp_path, "p", "links")
+    assert r.returncode == 0, r.stderr
+    assert "too_deep" in r.stdout
+
+
+def test_verify_detects_post_delivery_decay(tmp_path):
+    """交付是快照；只有只读 verify 能回答「这结论今天还成立吗」。"""
+    deliver_full(tmp_path, "t")
+    deliver_full(tmp_path, "p", deps=[("t", "depends")])
+    r = rs(tmp_path, "p", "verify")
+    assert r.returncode == 0, r.stdout
+    assert "依赖仍成立" in r.stdout
+    before = len((sdir_of(tmp_path, "p") / "log.jsonl").read_text(encoding="utf-8").splitlines())
+    rs(tmp_path, "t", "unfreeze", "--reason", "x")
+    r = rs(tmp_path, "p", "verify")
+    assert r.returncode == 1
+    assert "不能再当作成立" in r.stdout
+    after = len((sdir_of(tmp_path, "p") / "log.jsonl").read_text(encoding="utf-8").splitlines())
+    assert after == before            # verify 只读：不写日志
+
+
+def test_link_events_are_hash_chained(tmp_path):
+    """边是日志事件，所以改历史会破链——账本不是可随手编辑的配置文件。"""
+    make_ready(tmp_path, "p")
+    make_ready(tmp_path, "t")
+    assert rs(tmp_path, "p", "link", "--to", "t").returncode == 0
+    lp = sdir_of(tmp_path, "p") / "log.jsonl"
+    lines = lp.read_text(encoding="utf-8").splitlines()
+    out = []
+    for x in lines:
+        if not x.strip():
+            continue
+        e = json.loads(x)
+        if e.get("op") == "link_added":
+            e["payload"]["kind"] = "reference"        # 事后把硬依赖改软
+        out.append(json.dumps(e, ensure_ascii=False))
+    lp.write_text("\n".join(out) + "\n", encoding="utf-8")
+    r = rs(tmp_path, "p", "check")
+    assert r.returncode == 1
+    assert "哈希不匹配" in r.stdout
+
+
+def test_links_refs_to_shows_incoming(tmp_path):
+    make_ready(tmp_path, "t")
+    make_ready(tmp_path, "p")
+    make_ready(tmp_path, "q")
+    assert rs(tmp_path, "p", "link", "--to", "t").returncode == 0
+    assert rs(tmp_path, "q", "link", "--to", "t", "--kind", "reference").returncode == 0
+    r = rs(tmp_path, "p", "links", "--refs-to", "t")
+    assert r.returncode == 0, r.stderr
+    assert "p" in r.stdout and "q" in r.stdout

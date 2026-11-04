@@ -120,7 +120,11 @@ freeze_pending ──审查者 audit（9 条全报），有 hit 不许 pass─�
 | `audit --result pass --attack id:result …` | 审查者 | 记录攻击结果；9 条必须全报；有 hit 拒绝 pass，并**撤销已生效的冻结** |
 | `approve` | 审查者 | 确认冻结（要求：最近一轮 0 命中 + 观察窗未用尽） |
 | `unfreeze --reason "…"` | 审查者 | 解冻 |
-| `deliver [--note "…"]` | 主 agent | 终检通过后落交付时刻（「跑完」≠「交付」） |
+| `deliver [--note "…"]` | 主 agent | 终检通过后落交付时刻 + `solution.json` 指纹（「跑完」≠「交付」） |
+| `link --to <会话>[#C1] [--kind depends\|reference] [--from-element E3]` | 设计器 | 挂一条跨会话边（进日志，不进 frame） |
+| `unlink --id L1 --reason "…"` | 设计器 | 撤销一条边（追加 `link_revoked`，不删原行） |
+| `links [--refs-to <会话>]` | 任何人 | 列出出边 + 每个目标当前是否还成立 |
+| `verify` | 任何人 | **只读**重放依赖校验：已交付的结论今天还成立吗（断链退出码 1） |
 | `check [--final] [--pre-delivery]` | 任何人 | 校验不变量；非法就报错退出，旧 schema 只警告 |
 | `status` | 任何人 | 看当前状态摘要（含派生审计统计） |
 | `render` | 主 agent | `solution.json` → `solution.md` |
@@ -165,6 +169,20 @@ freeze_pending ──审查者 audit（9 条全报），有 hit 不许 pass─�
 | 适用边界 | 在什么条件下成立 |
 | 已知反例 | 目前最接近推翻它的东西 |
 
+## 层级：会话图，不在框里
+
+一个会话 = 一个**扁平框** + 唯一冻结链。框里不嵌套——层级长在会话之间：
+
+- 需要子研究就**新开会话**，用 `link` 挂边，依赖粒度到断言：`--to <会话>#C2`
+- `depends`：必要条件，跟着闭包（≤3 层），破了父框变红
+- `reference`：只是「我去看过」，不跟闭包，悬空只提示
+- 边是**日志事件**：撤销＝追加 `link_revoked`；就地改 `links` 数组会破哈希链
+- 成环在加边时就被拒；`depends` 子图上做 DFS，不把爆栈留给 `check`
+- 交付后结论会衰减：`verify` 只读重放，断链退出码 1。**没人跑就等于没做**
+
+为什么层级不放框里：9 条攻击是「对框」的，框一旦嵌套，这 9 条打哪一层就失去
+唯一靶。层级放到会话之间，审查单位仍然等于冻结单位，攻击清单不用重定义。
+
 ## 三条硬边界
 
 1. 相对主义只适用于**框的选择**，不适用于**框内填充**。
@@ -177,4 +195,4 @@ freeze_pending ──审查者 audit（9 条全报），有 hit 不许 pass─�
 - `references/role-designer.md` — 画框、三档标注、提议冻结
 - `references/role-executor.md` — 逐元素确认、证据挂载、冲突边
 - `references/role-auditor.md` — 两个唤醒触发、9 条固定攻击清单、解冻判据
-- `references/failure-modes.md` — 7 类失效模式与拦截点
+- `references/failure-modes.md` — 11 类失效模式与拦截点
