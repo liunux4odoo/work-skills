@@ -48,7 +48,7 @@ def build_minimal_config(workspace_dir: str, mem: dict) -> dict:
 
     Only the pieces needed for `search` are kept; background write jobs are
     omitted so no index writes happen. `mem` is the agent's
-    reme_light_memory_config (or a neutral default for project vaults).
+    reme_light_memory_config.
     """
     emb = mem.get("embedding_model_config", {})
 
@@ -145,38 +145,13 @@ async def search(workspace_dir: str, cfg: dict, query: str, limit: int) -> None:
         await app.close()
 
 
-def build_project_config(project_dir: str) -> dict:
-    """Read-only config for a project .qwenpaw/ L3 vault (no agent.json)."""
-    vault = pathlib.Path(project_dir).expanduser().resolve() / ".qwenpaw"
-    if not vault.is_dir():
-        raise SystemExit(f"Project vault not found: {vault}")
-    mem = {
-        "metadata_dir": "mem_metadata",
-        "session_dir": "mem_session",
-        "mem_session_dir": "mem_agent",
-        "resource_dir": "resource",
-        "daily_dir": "memory",
-        "digest_dir": "digest",
-        "embedding_model_config": {},
-    }
-    return build_minimal_config(str(vault), mem)
-
-
 def main() -> None:
     parser = argparse.ArgumentParser(description="Search a QwenPaw agent's memory")
-    target = parser.add_mutually_exclusive_group(required=True)
-    target.add_argument("--agent", help="agent id or workspace name")
-    target.add_argument("--project", help="project directory (search <dir>/.qwenpaw L3 vault)")
+    parser.add_argument("--agent", required=True, help="agent id or workspace name")
     parser.add_argument("query", help="search query")
     parser.add_argument("--root", default=DEFAULT_ROOT, help="workspaces root dir")
     parser.add_argument("--limit", type=int, default=3, help="max results (default 3)")
     args = parser.parse_args()
-
-    if args.project:
-        cfg = build_project_config(args.project)
-        vault = pathlib.Path(args.project).expanduser().resolve() / ".qwenpaw"
-        asyncio.run(search(str(vault), cfg, args.query, args.limit))
-        return
 
     ws = resolve_workspace(args.root, args.agent)
     raw = json.loads((ws / "agent.json").read_text(encoding="utf-8"))

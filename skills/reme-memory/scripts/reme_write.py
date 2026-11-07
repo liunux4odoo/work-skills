@@ -1,23 +1,18 @@
-"""Write into a QwenPaw-style ReMe memory vault (agent workspace or project .qwenpaw/).
+"""Write into a QwenPaw-style ReMe memory vault (agent workspace).
 
 Pure `reme` + stdlib; no qwenpaw import. Constructs a *writable* ReMe
 instance: keeps `write`/`read`/`index_update`/`reindex`/`search` jobs but
 still omits the `index_update_loop` background job, so the process writes
 only when you explicitly ask it to (write → ingest → reindex), then exits.
 
-Two targets:
+One target:
   --agent <id>      → the agent's workspace (same vault QwenPaw uses)
-  --project <dir>   → a project directory; the vault is <dir>/.qwenpaw
-                      (the project-level L3 memory vault)
 
 Usage:
     python reme_write.py --agent travel-assistant --name 签证补充 \
         --description "客户需要的补充材料" \
         --content "护照首页扫描件、在职证明、流水三个月。" \
         --path "memory/notes/visa-materials.md"
-    python reme_write.py --project /path/to/proj --name deploy-runbook \
-        --description "部署步骤" --content "1. build; 2. push; 3. restart." \
-        --path "memory/notes/deploy.md"
     python reme_write.py --agent small_reactor --no-index --name scratch \
         --description "temp note" --content "just write, skip indexing"
 """
@@ -28,7 +23,6 @@ import pathlib
 import sys
 
 DEFAULT_ROOT = "/data/ai_work/qwenpaw-data/workspaces"
-DEFAULT_VAULT_SUBDIR = ".qwenpaw"
 
 
 def resolve_workspace(root: str, agent_ref: str) -> pathlib.Path:
@@ -202,30 +196,7 @@ def build_writable_config(workspace_dir: str, mem: dict) -> dict:
 
 
 def resolve_vault(args) -> tuple[str, dict]:
-    """Return (workspace_dir, mem_config) for --agent or --project."""
-    if args.project:
-        proj = pathlib.Path(args.project).expanduser().resolve()
-        if not proj.is_dir():
-            raise SystemExit(f"Project dir not found: {proj}")
-        vault = proj / DEFAULT_VAULT_SUBDIR
-        vault.mkdir(parents=True, exist_ok=True)
-        # A project vault has no agent.json; use a neutral default memory
-        # config (pure BM25, no embedding unless --embedding-config given).
-        mem = {
-            "metadata_dir": "mem_metadata",
-            "session_dir": "mem_session",
-            "mem_session_dir": "mem_agent",
-            "resource_dir": "resource",
-            "daily_dir": "memory",
-            "digest_dir": "digest",
-            "embedding_model_config": {},
-        }
-        if args.embedding_config:
-            mem["embedding_model_config"] = json.loads(
-                pathlib.Path(args.embedding_config).read_text(encoding="utf-8"))
-        return str(vault), mem
-
-    # --agent path: reuse the agent's own memory dirs + embedding config
+    """Resolve the agent's workspace dir and memory config."""
     ws = resolve_workspace(args.root, args.agent)
     mem = load_agent_mem_config(ws / "agent.json")
     return str(ws), mem
@@ -275,13 +246,10 @@ async def run_write(workspace_dir: str, mem: dict, args) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Write into a QwenPaw-style ReMe vault (agent workspace or project .qwenpaw/)")
-    target = parser.add_mutually_exclusive_group(required=True)
-    target.add_argument("--agent", help="agent id or workspace name (writes agent workspace)")
-    target.add_argument("--project", help="project directory (writes <dir>/.qwenpaw as L3 vault)")
+        description="Write into a QwenPaw-style ReMe vault (agent workspace)")
+    parser.add_argument("--agent", required=True,
+                        help="agent id or workspace name (writes agent workspace)")
     parser.add_argument("--root", default=DEFAULT_ROOT, help="workspaces root dir (for --agent)")
-    parser.add_argument("--embedding-config",
-                        help="JSON file with embedding_model_config (optional, for --project)")
     parser.add_argument("--path", default="memory/notes/note.md",
                         help="vault-relative target path (default memory/notes/note.md)")
     parser.add_argument("--name", required=True, help="frontmatter name")
