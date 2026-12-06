@@ -47,7 +47,8 @@ skills-root/                      ← 技能根目录（用户主动安装/维�
 │   │   ├── lookup.py             ← 关键字检索：direct(1) + recommended(top-N)（路由组件）
 │   │   ├── browse.py             ← DAG 层级分页浏览：兜底检索，成本重（路由组件）
 │   │   ├── patterns.py           ← L1 依赖路径 + L2 关键字重复检测（优化组件）
-│   │   ├── record.py             ← agent 实际使用后写回（分数+简要说明）（统计组件）
+│   │   ├── record.py             ← agent 实际使用后写回（分数+简要说明+模型名）（统计组件）
+│   │   ├── evaluate.py           ← 质量/能力评估报告（自动信号+按模型评分差异）（进化组件）
 │   │   └── clean.py              ← 清理自生成技能（维护组件）
 │   ├── references/
 │   │   └── DESIGN.md             ← 本文档（开发设计文档）
@@ -64,7 +65,7 @@ skills-root/                      ← 技能根目录（用户主动安装/维�
 ├── skills/                       ← 自动生成技能（用户无明确指定时默认落盘位置）
 ├── symbols.json                  ← 编译产物：符号表（build.py 输出，lookup 读取）
 ├── dag.yaml                      ← 编译产物：依赖视图
-├── usage.jsonl                   ← 使用记录（lookup hit + record used，clean 依据）
+├── usage.jsonl                   ← 使用记录（lookup hit + record used，含 rating/note/model，evaluate 依据）
 └── trash/                        ← clean 回收站（不永久删除）
 ```
 
@@ -199,18 +200,40 @@ tags: [<触发词>]                  # 检索关键词，业务术语优先
 ### 5.5 record.py（统计组件）
 
 ```
-用法: python scripts/record.py <skill-name> [--rating 4] [--note "简要说明"]
+用法: python scripts/record.py <skill-name> [--rating 4] [--note "简要说明"] [--model <当前模型名>]
 ```
 
 agent **实际使用技能后**写回使用情况（lookup 只自动记"命中" kind=hit，record 记"实际使用" kind=used）。**评价 = 分数 + 简要说明**（`--rating` 给分，`--note` 给一句话说明为什么这么评价）：
 
 ```json
-{"ts": "...", "kind": "used", "skill": "drawio", "rating": "4", "note": "中文检索命中，图表生成顺利"}
+{"ts": "...", "kind": "used", "skill": "drawio", "rating": "4", "note": "中文检索命中，图表生成顺利", "model": "deepseek-v4-flash"}
 ```
 
 - `rating` 评价字段：1-5 分数或 success/partial/failed 文本（可选）
 - `note` 简要说明：推荐每次评价都带
+- `model`：执行 agent 的模型名（`--model` 或环境变量 `SKILL_RUNNER_MODEL`）——**同一技能会被不同模型使用/评价，记录模型才能区分"弱模型觉得好用" vs "强模型觉得可被内置能力替代"的差异**（v0.6）
 - clean.py 依据：最近阈值天数内有 hit 或 used 任一记录 → 视为"仍在考虑/使用"，不清理（保守）
+
+### 5.5b evaluate.py（进化组件）
+
+```
+用法: python evaluate.py [--days 90] [--out <报告文件>] [--model <评估模型>]
+```
+
+技能树进化的**评估环**：脚本给客观统计与检测信号 → caller 评判 → 用户拍板 → 重构/清理/退役。**只给信号、不给建议，只出报告、不自动执行**——脚本不解读（"该退役/该重构/已被内置能力覆盖"由 caller 结合上下文判断），与 lookup/patterns 的 caller-first 一致。
+
+数据来源：symbols.json（技能清单+frontmatter）+ usage.jsonl（hit/used 记录含 rating/note/model）+ 各 SKILL.md（路径引用检查）。
+
+报告结构：
+1. **使用统计**：每技能 hit/used 次数、最近使用、评分按模型分组（核心视角：区分不同模型对同一技能的判断）
+2. **质量信号（自动）**：frontmatter 缺字段 / 缺中文检索元信息 / SKILL.md 引用的本地路径不存在（scripts/references/templates）/ requires_skills 引用缺失
+3. **能力信号（自动，仅客观事实）**：从未使用（含生成时间）；**模型评分差异 ≥2**（≥2 模型评分均值差，客观事实——是否意味着"已被强模型内置能力覆盖"由 caller 判断）；低分/失败计数（≤2 或 failed）
+4. **汇总**：有信号的技能数；处置判断交 caller（LLM 结合上下文 → 用户拍板）
+
+设计取舍：
+- **不追求显式 benchmark**——模型能力连续变化，一次性打分迅速过时；用运行时隐式信号（是否使用、评分、失败）持续采集，模型升级后重跑 evaluate 即可
+- **脚本不评判**——客观统计与信号（v0.6.1 修正：去掉建议清单与"→ 处置动作"解读，避免脚本越俎代庖、编码可能过时的处置启发式）
+- 评估与 patterns.py 互补：patterns 抓"存量结构重复"，evaluate 抓"使用与能力匹配"（含跨模型差异）
 
 ### 5.6 clean.py（维护组件）
 
@@ -308,6 +331,7 @@ agent **实际使用技能后**写回使用情况（lookup 只自动记"命中" 
 - [x] 阶段 2.5：数据根化 + clean——编译产物/自动生成技能集中管理，新增 clean.py + usage 记录（v0.2，当时用 XDG 根）
 - [x] 阶段 2.7：数据根入副本 + 额外目录配置——数据根默认 `<安装目录>/data/`（多实例天然隔离，替代 SKILL_RUNNER_DATA_ROOT 约定），新增 config.py（lib_dirs CRUD）+ config.json，metadata.extra.json 移入数据根并从模板初始化（v0.3）
 - [x] 阶段 2.6：检索元数据补充表 + record——metadata.extra.json（caller 维护中英文 tags/aliases/description_zh，不改原技能）、PyYAML frontmatter 解析、跨平台数据根、依赖缺失降级提醒、record.py 写回（含评价字段）
+- [x] 阶段 2.8：质量/能力评估 + 模型维度——evaluate.py（客观统计+检测信号，脚本不评判）、record.py/lookup.py 记录模型名（--model / SKILL_RUNNER_MODEL）（v0.6 → v0.6.1）
 - [ ] 阶段 3：试点——用一条真实业务（如调研→报告→docx）跑通全链路
 - [ ] 阶段 4：推广与迭代——跨平台适配、patterns 重构落地、复盘信号沉淀
 
@@ -318,6 +342,7 @@ agent **实际使用技能后**写回使用情况（lookup 只自动记"命中" 
 - 现有 8 个自建 skill 的中文检索元数据已由 metadata.extra.json 提供（不改原技能）；内容可随时调整
 - **多实例隔离**：同一用户下多个 agent（work / QA）共享默认数据根 `~/.local/share/skill-runner/`，会互相覆盖符号表——已支持 `SKILL_RUNNER_DATA_ROOT` 环境变量优先；work 副本 SKILL.md 已标注专用数据根 `/data/ai_work/qwenpaw-data/workspaces/work/.skill-runner`，且各实例各自维护自己的 metadata.extra.json
 - 首批业务 skill 由试点阶段从真实任务沉淀
+- **质量/能力评估已落地**（v0.6.1）：evaluate.py 定期跑（如每月一次或模型升级后），只给客观统计与检测信号、不给处置建议（脚本不评判，caller 负责）；usage 记录带模型名（--model / SKILL_RUNNER_MODEL），区分不同模型对同一技能的判断；"模型评分差异 ≥2"是客观事实信号，是否意味着"已被强模型内置能力覆盖"由 caller 判断
 - git commit 时机：skill-runner 已提交（1064976 + 2e1a8f9），遗留未提交改动（qwenpaw-multiagent-team/SKILL.md、md-for-ppt/）不动
 - 平台兼容：数据根用 common.py 跨平台获取（Windows APPDATA），frontmatter 用 PyYAML 解析；整体目标平台未验证 Windows
 - 旧编译产物（skills/symbols.json、skills/dag.yaml）已删除（曾移入 .trash-skill-runner/ 后按用户要求直接删除）

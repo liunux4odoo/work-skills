@@ -91,13 +91,13 @@ def score(skill_name: str, meta: dict, query_tokens: set[str], raw_query: str) -
     return score_val
 
 
-def record_usage(name: str) -> None:
-    """direct 命中时追加 kind=hit 记录。"""
+def record_usage(name: str, model: str = "") -> None:
+    """direct 命中时追加 kind=hit 记录（带模型名，供评估区分不同模型视角）。"""
     try:
         usage_path = get_data_root() / "usage.jsonl"
         usage_path.parent.mkdir(parents=True, exist_ok=True)
         line = json.dumps({"ts": datetime.now().isoformat(timespec="seconds"),
-                           "kind": "hit", "skill": name}, ensure_ascii=False)
+                           "kind": "hit", "skill": name, "model": model}, ensure_ascii=False)
         with usage_path.open("a", encoding="utf-8") as f:
             f.write(line + "\n")
     except OSError:
@@ -109,6 +109,8 @@ def main() -> int:
     ap.add_argument("query", help="任务描述")
     ap.add_argument("--top", type=int, default=5, help="推荐数量（默认 5）")
     ap.add_argument("--symbols", default=None, help="symbols.json 路径（默认 <数据根>/symbols.json）")
+    ap.add_argument("--model", default=os.environ.get("SKILL_RUNNER_MODEL", ""),
+                    help="执行 agent 的模型名（记录命中来源，区分不同模型视角；可选）")
     args = ap.parse_args()
 
     raw_query = args.query
@@ -152,7 +154,7 @@ def main() -> int:
             print(f"  aliases: {', '.join(m['aliases'])}")
         if m.get("requires_skills"):
             print(f"  requires: {', '.join(m['requires_skills'])}")
-        record_usage(direct)
+        record_usage(direct, args.model)
     print(f"推荐 (top {args.top}):")
     for name in recommended[: args.top]:
         m = symbols[name]

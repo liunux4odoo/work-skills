@@ -12,6 +12,7 @@ lookup 只自动记录"命中"（kind=hit）；本脚本记录"实际使用"（k
 
 import argparse
 import json
+import os
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -25,6 +26,8 @@ def main() -> int:
     ap.add_argument("skill", help="实际使用的技能名")
     ap.add_argument("--rating", default="", help="评价：1-5 分数 或 success/partial/failed（可选）")
     ap.add_argument("--note", default="", help="备注（可选）")
+    ap.add_argument("--model", default=os.environ.get("SKILL_RUNNER_MODEL", ""),
+                    help="执行 agent 的模型名（区分不同模型对同一技能的判断；建议填写）")
     args = ap.parse_args()
 
     record = {
@@ -33,12 +36,16 @@ def main() -> int:
         "skill": args.skill,
         "rating": args.rating,
         "note": args.note,
+        "model": args.model,
     }
     usage_path = get_data_root() / "usage.jsonl"
     usage_path.parent.mkdir(parents=True, exist_ok=True)
     with usage_path.open("a", encoding="utf-8") as f:
         f.write(json.dumps(record, ensure_ascii=False) + "\n")
-    out = f"已记录: {args.skill} (rating={args.rating or '无'})"
+    out = f"已记录: {args.skill} (rating={args.rating or '无'}"
+    if args.model:
+        out += f", model={args.model}"
+    out += ")"
     if args.note:
         out += f" | 说明: {args.note}"
     print(out)

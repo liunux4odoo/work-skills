@@ -52,12 +52,15 @@ tags: [<触发词>]                  # 检索关键词，业务术语优先
 
 ```
 用法: python scripts/lookup.py "<任务描述>" [--top N]   # N 默认 5
+      python scripts/lookup.py "<任务描述>" --model <当前模型名>   # 记录命中来源（可选）
 输出:
   direct:       直接命中（tags/name/aliases 精确匹配），最多 1 个
   recommended:  推荐列表（description/description_zh/tags 相关度 top-N）
 ```
 
 匹配优先级：tags 精确（中英文，含字符集模糊）> name/aliases 精确 > description/description_zh/tags 关键词（英文 token + 中文 2-gram）。覆盖约八九成场景；未命中/不自信时由 browse.py 兜底。
+
+- direct 命中自动写一条 kind=hit 记录；`--model` 填当前模型名（也可用环境变量 `SKILL_RUNNER_MODEL`），供 evaluate.py 区分不同模型的检索/使用视角
 
 ### browse.py（DAG 层级兜底浏览）
 
@@ -106,12 +109,33 @@ tags: [<触发词>]                  # 检索关键词，业务术语优先
 ### record.py（使用写回）
 
 ```
-用法: python scripts/record.py <技能名> [--rating <1-5 分数或 success/partial/failed>] [--note "<简要说明>"]
+用法: python scripts/record.py <技能名> [--rating <1-5 分数或 success/partial/failed>] [--note "<简要说明>"] [--model <当前模型名>]
 ```
 
 - agent **实际使用技能后**写回（lookup 只自动记"命中" kind=hit，record 记"实际使用" kind=used）
 - **评价 = 分数 + 简要说明**，推荐每次评价都带 note
+- **`--model` 记录执行 agent 的模型名**（也可用环境变量 `SKILL_RUNNER_MODEL`）——同一技能会被不同模型使用/评价，记录模型才能区分"弱模型觉得好用" vs "强模型觉得可被内置能力替代"的差异，evaluate.py 按模型分组展示
 - clean.py 依据：最近阈值天数内有 hit 或 used 任一记录 → 视为"仍在考虑/使用"，不清理（保守）
+
+### evaluate.py（质量 / 能力评估）
+
+```
+用法: python scripts/evaluate.py [--days 90] [--out <报告文件>] [--model <评估模型>]
+```
+
+进化循环组件，**只给客观统计与检测信号，不给处置建议**——脚本不解读（"该退役/该重构/已被内置能力覆盖"这类判断由 caller 结合上下文负责，最终用户拍板），与 lookup/patterns 的 caller-first 一致。只出报告，不自动执行任何修改。
+
+报告内容：
+
+- **使用统计**：每技能的 hit/used 次数、最近使用时间、评分（**按模型分组**——同一技能不同模型的评分并排展示）
+- **质量信号（自动）**：frontmatter 缺字段（description/tags/type/requires_skills）、缺中文检索元信息、SKILL.md 引用的本地脚本/文档/模板路径不存在、requires_skills 引用缺失
+- **能力信号（自动，仅客观事实）**：
+  - 从未使用（含生成时间）
+  - **模型评分差异 ≥2**（同一技能不同模型的评分均值差——客观事实，是否意味着"已被强模型内置能力覆盖"由 caller 判断）
+  - 低分/失败计数（rating ≤2 或 failed）
+- **汇总**：有信号的技能数；处置判断交 caller（LLM 结合上下文 → 用户拍板）
+
+> usage.jsonl 中指向已删除技能的记录也会提示（噪音清理信号）。
 
 ### clean.py（清理自生成技能）
 
@@ -136,13 +160,20 @@ tags: [<触发词>]                  # 检索关键词，业务术语优先
 
 ## 创建新技能详细流程
 
+> 创建时的**完整工作规则**（含生成要点）见 `references/skill-creation.md`；下面是最简流程。
+
 ```
 1. 需求来源：用户/agent 要求，或历史会话复盘信号
 2. 查重：lookup 检查是否已有类似技能 / find-skills 检查生态是否有现成
 3. 用 templates/skill-template.md 骨架生成 SKILL.md（含自定义字段；自动填 generated_by/created）
-4. 校验：build.py 跑一遍（frontmatter 格式 / 依赖完整）
-5. 用户审阅确认 → 落盘到默认位置 `<数据根>/skills/<name>/`（用户明确指定时放指定处）
-6. 重跑 build.py 更新符号表
+   - 生成时向 caller 点出三类要点并沉淀：规则纪律 / 经验教训 / 排除·不复用（见 skill-creation.md）
+4. 生成前展示清单确认：名称/描述/依赖（含内置能力，跨平台都要写）/三类知识/tags/type/适用场景 → 用户确认修正
+5. 校验：build.py 跑一遍（frontmatter 格式 / 依赖完整）
+6. 独立性检查：不依赖 AGENTS.md 等环境文件（可依赖其它技能，经 requires_skills 声明），拷到全新 agent 可直接执行（见 skill-creation.md「独立性要求」）
+7. 通用性检查：正文用通用表述、项目细节只作示例、tags 用通用词，除非用户明确定位为项目专用技能（见 skill-creation.md「通用性原则」）
+8. 简洁检查：正文只留规则与指引，细则/解释放技能自身 references/，正文保留指针（见 skill-creation.md「简洁原则」）
+9. 用户审阅确认整体草案 → 保存到 generated 目录 `<数据根>/skills/<name>/`（即 data 实例内，**不安装**；skill-runner 扫描源自带 generated，重跑 build 后自动发现）
+10. 重跑 build.py 更新符号表
 ```
 
 **skill-creator vs find-skills 边界**：find-skills = 发现 + 安装现成技能（"有没有现成的"）；创建 = 生成不存在的 SKILL.md（"没有现成的，造一个"）。二者互补不重叠，创建不单独建技能。

@@ -36,15 +36,15 @@ python scripts/lookup.py "<任务描述>" --top 5
 - 已安装 → Skill 工具按名加载
 - 未安装 / 路径外 → `read_file` 读其 SKILL.md 按其说明执行
 
-使用后写回（评价 = 分数 + 简要说明；字段说明见 `references/USAGE.md`「record.py」）：
+使用后写回（评价 = 分数 + 简要说明；**带 --model 记录当前模型**，区分不同模型对同一技能的判断；字段说明见 `references/USAGE.md`「record.py」）：
 
 ```bash
-python scripts/record.py <技能名> --rating 4 --note "中文检索命中，图表生成顺利"
+python scripts/record.py <技能名> --rating 4 --note "中文检索命中，图表生成顺利" --model <当前模型名>
 ```
 
 ### 步骤4：复盘（可选，轻量）
 
-- 触发信号：符号表未命中 → 建议创建；调用序列与既往重复 → 建议抽取模块；能力缺口 → 建议发现/创建
+- 触发信号：符号表未命中 → 建议创建；调用序列与既往重复 → 建议抽取模块；能力缺口 → 建议发现/创建；evaluate.py 报告出现模型评分差异/低分/从未使用 → caller 自行评判（脚本不给建议）
 - 输出一行技能建议（不自动执行）
 
 ## 维护功能（单独调用，非日常流程）
@@ -53,10 +53,11 @@ python scripts/record.py <技能名> --rating 4 --note "中文检索命中，图
 |---|---|
 | 构建 / 更新索引 | `python scripts/build.py`（符号表 + dag.yaml + 校验报告） |
 | 发现候选 | 加载 find-skills（库技能）→ 候选列表（只给建议，不自动安装） |
-| 创建新技能 | 查重 → 用 templates/skill-template.md 生成草案 → build 校验 → **用户确认** → 落盘 `<数据根>/skills/<name>/` → 重跑 build |
+| 创建新技能 | 按 `references/skill-creation.md` 工作规则生成（查重 → 模板草案 → 沉淀三类要点 → **展示清单用户确认**（名称/描述/依赖含内置/要点/tags/type/场景）→ build 校验 → **独立性检查**（不依赖环境文件、依赖经 requires_skills 声明）→ **通用性检查**（少混项目内容，除非项目专用）→ **简洁检查**（细则入自身 references/）→ **用户确认保存** → 重跑 build）；保存到 generated 目录（`<数据根>/skills/<name>/` 即 data 实例内，**不安装**，build 自动发现） |
 | 维护检索元数据 | 编辑 `<数据根>/metadata.extra.json`（aliases/tags/description_zh，不改原技能）→ 重跑 build |
 | 清理自生成技能 | `python scripts/clean.py --dry-run` 审阅候选 → `--yes` 确认（移入 trash，不永久删除）→ 重跑 build |
 | 重构 | `python scripts/patterns.py`（L1 依赖路径 + L2 步骤模式候选 → LLM 判断 → 用户拍板 → 抽取） |
+| 质量 / 能力评估 | `python scripts/evaluate.py`（客观统计 + 检测信号，只出报告；处置由 caller 评判，用户拍板） |
 
 > 各脚本详细用法（build.py / config.py / clean.py / patterns.py 等的参数、示例、候选条件）见 `references/USAGE.md`「脚本详细用法」各节。
 
