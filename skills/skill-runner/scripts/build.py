@@ -81,7 +81,28 @@ def main() -> int:
         print("[warn] 未发现任何技能")
         return 0
 
+    # 检索元数据 = 实例级（data/metadata.extra.json）+ 各扫描根的配套表（共享池随池走）
     extra_meta = load_extra_meta(Path(args.extra) if args.extra else extra_meta_path)
+    for root in [get_skill_root(), get_generated_skills_dir()] + [Path(d) for d in lib_dirs]:
+        companion = root / "metadata.extra.json"
+        if companion.exists() and companion != extra_meta_path:
+            pool_meta = load_extra_meta(companion)
+            for k, v in pool_meta.items():
+                if k == "_comment":
+                    continue
+                if k in extra_meta:
+                    # 合并：tags/aliases 取并集去重，desc_zh 以池内为准（实例可覆盖）
+                    merged = dict(extra_meta[k])
+                    for field in ("tags", "aliases"):
+                        merged[field] = list(
+                            dict.fromkeys(
+                                list(merged.get(field, []) or []) + list(v.get(field, []) or [])
+                            )
+                        )
+                    merged["description_zh"] = v.get("description_zh") or merged.get("description_zh", "")
+                    extra_meta[k] = merged
+                else:
+                    extra_meta[k] = v
 
     symbols: dict[str, dict] = {}
     errors: list[str] = []

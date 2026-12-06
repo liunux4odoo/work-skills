@@ -1,0 +1,43 @@
+{
+  "_comment": "skill-runner 检索元数据补充表（caller 维护，不改原技能）。build.py 读取并合并进符号表。字段：aliases=名称别名（中英文）、tags=中英文触发词、description_zh=中文描述。",
+  "dom-annotator": {
+    "aliases": ["dom标注", "元素标注"],
+    "tags": ["标注", "dom", "html修改", "元素定位"],
+    "description_zh": "读取工作区的标注 JSON，结合目标 HTML 按 selector 定位元素并实施修改"
+  },
+  "drawio": {
+    "aliases": ["drawio", "画图"],
+    "tags": ["画图", "架构图", "流程图", "思维导图", "diagram"],
+    "description_zh": "创建、修改、重构 draw.io 图表文件（架构图/流程图/思维导图）"
+  },
+  "inquiry": {
+    "aliases": ["探究", "论证"],
+    "tags": ["探究", "论证", "盲区", "discovery", "双环"],
+    "description_zh": "用可质疑的框 + 双环循环 + 固定攻击清单解决复杂问题，产出断言与证据链"
+  },
+  "md-for-ppt": {
+    "aliases": ["PPT素材", "资料包"],
+    "tags": ["ppt", "大纲", "资料包", "素材整理"],
+    "description_zh": "把调研/检索材料整理成大纲 + 带索引的参考资料包，可交给 PPT 生成工具"
+  },
+  "quarkdown": {
+    "aliases": ["quarkdown", "qd"],
+    "tags": ["quarkdown", "排版", "文档", "qd"],
+    "description_zh": "编写 Quarkdown 文档，编译输出 HTML/PDF/纯文本（文章/报告/幻灯片）"
+  },
+  "qwenpaw-multiagent-team": {
+    "aliases": ["多智能体", "团队编排"],
+    "tags": ["多智能体", "编排", "并行调研", "qwenpaw", "团队"],
+    "description_zh": "QwenPaw 多智能体团队编排：并行调研、跨专长协作、多版本生成与报告产出"
+  },
+  "reme-memory": {
+    "aliases": ["记忆检索", "记忆写入"],
+    "tags": ["记忆", "回忆", "reme", "检索", "写入"],
+    "description_zh": "查询 agent 积累的经验与记忆，并把记忆笔记写入 ReMe 存储"
+  },
+  "skill-hub": {
+    "aliases": ["技能安装", "技能维护"],
+    "tags": ["技能", "安装", "更新", "卸载", "注册表"],
+    "description_zh": "从 URL 安装/更新/卸载技能，维护用户自定义的技能注册表"
+  }
+}
