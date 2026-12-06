@@ -86,8 +86,44 @@ def has_cjk(s: str) -> bool:
 
 
 def get_config_lib_dirs() -> list[str]:
-    """从 config.json 读取额外技能目录列表。"""
-    return list(load_config().get("lib_dirs", []) or [])
+    """兼容旧调用：返回 scan_order 中的用户目录（非 . / generated）。"""
+    return [x for x in get_scan_order() if x not in (".", "generated")]
+
+
+def get_scan_order() -> list[str]:
+    """完整有序扫描源列表（config.json 的 scan_order；旧 lib_dirs 自动迁移）。
+
+    元素: "."（技能根，本技能安装目录）| "generated"（生成目录）| 绝对路径（用户目录）。
+    顺序即覆盖优先级：同名技能后者覆盖前者，用户可用 config.py order 重排。
+    """
+    cfg = load_config()
+    order = cfg.get("scan_order")
+    if order is not None:
+        return [str(x) for x in order]
+    # 旧格式迁移: lib_dirs → scan_order（默认 . → generated → 用户目录）
+    lib_dirs = list(cfg.get("lib_dirs", []) or [])
+    new_order = [".", "generated"] + lib_dirs
+    cfg["scan_order"] = new_order
+    cfg.pop("lib_dirs", None)
+    save_config(cfg)
+    return new_order
+
+
+def get_scan_roots(extra_dirs: list[str] | None = None) -> list[Path]:
+    """有序扫描源 Path 列表（含 . / generated 解析）。临时 --lib-dir 追加末尾（最高覆盖优先级）。"""
+    roots: list[Path] = []
+    for item in get_scan_order():
+        if item == ".":
+            roots.append(get_skill_root())
+        elif item == "generated":
+            roots.append(get_generated_skills_dir())
+        else:
+            roots.append(Path(item))
+    for d in (extra_dirs or []):
+        p = Path(d)
+        if p not in roots:
+            roots.append(p)
+    return roots
 
 
 def _yaml_to_basic(v):
@@ -115,22 +151,14 @@ def parse_frontmatter(text: str) -> dict:
     return {str(k).lower(): _yaml_to_basic(v) for k, v in data.items()}
 
 
-def get_scan_roots(extra_dirs: list[str] | None = None) -> list[Path]:
-    """有序扫描源：1. 技能根（"."，本技能安装目录）→ 2. 生成目录（generated）→ 3. 用户额外目录。"""
-    roots = [get_skill_root(), get_generated_skills_dir()]
-    for d in (extra_dirs or []):
-        roots.append(Path(d))
-    return roots
-
-
 def scan_skill_mds(extra_dirs: list[str] | None = None) -> tuple[dict[str, Path], dict[str, list[Path]]]:
     """扫描全部技能根，同名技能按扫描源顺序逐层覆盖（后源覆盖前源）。
 
-    扫描源顺序（get_scan_roots）：
-      1. 技能根（"."，即 skill-runner 所在目录的父目录，本地安装的专精工具）
-      2. 生成技能目录（"generated"，<数据根>/skills/）
-      3. 用户配置的额外目录（lib_dirs，如共享池）
-    "." 一般是安装的专精工具，可被用户自定义技能覆盖——同名时后者覆盖前者。
+    扫描源顺序（get_scan_roots，config.json scan_order 可重排）：
+      默认: 1. 技能根（"."，即 skill-runner 所在目录的父目录，本地安装的专精工具）
+            2. 生成技能目录（"generated"，<数据根>/skills/）
+            3. 用户配置的额外目录（lib_dirs，如共享池）
+    同名时后者覆盖前者——默认 "." 可被用户自定义技能覆盖；也可重排使单 agent 专用技能覆盖共享池。
 
     返回 (found, sources)：
       found:   {技能名: SKILL.md 路径}（覆盖后最终收录）

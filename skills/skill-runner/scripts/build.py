@@ -34,6 +34,7 @@ from common import (
     get_data_root,
     get_extra_meta_path,
     get_generated_skills_dir,
+    get_scan_roots,
     get_skill_dir,
     get_skill_root,
     has_cjk,
@@ -73,19 +74,25 @@ def main() -> int:
             shutil.copyfile(example, extra_meta_path)
             print(f"[init] 已从模板初始化检索元数据: {extra_meta_path}")
 
-    # 扫描范围 = 原位 + 生成目录 + config lib_dirs + --lib-dir 临时追加
+    # 扫描范围 = config scan_order（. → generated → 用户目录，可重排）+ --lib-dir 临时追加
     lib_dirs = get_config_lib_dirs()
     lib_dirs = list(dict.fromkeys(lib_dirs + list(args.lib_dir or [])))
-    skill_mds, sources = scan_skill_mds(lib_dirs)
+    skill_mds, sources = scan_skill_mds(list(args.lib_dir or []))
     skill_mds = [(name, path) for name, path in sorted(skill_mds.items())]
 
     if not skill_mds:
         print("[warn] 未发现任何技能")
         return 0
 
+    # 打印扫描源顺序（同名技能后者覆盖前者）
+    roots = get_scan_roots(list(args.lib_dir or []))
+    print("扫描源顺序:")
+    for i, r in enumerate(roots, 1):
+        print(f"  {i}. {r}")
+
     # 检索元数据 = 实例级（data/metadata.extra.json）+ 各扫描根的配套表（共享池随池走）
     extra_meta = load_extra_meta(Path(args.extra) if args.extra else extra_meta_path)
-    for root in [get_skill_root(), get_generated_skills_dir()] + [Path(d) for d in lib_dirs]:
+    for root in get_scan_roots(list(args.lib_dir or [])):
         companion = root / "metadata.extra.json"
         if companion.exists() and companion != extra_meta_path:
             pool_meta = load_extra_meta(companion)
@@ -226,7 +233,6 @@ def main() -> int:
     dag_path.write_text("\n".join(dag_lines) + "\n", encoding="utf-8")
 
     print(f"扫描技能: {len(symbols)} 个（含生成 {sum(1 for m in symbols.values() if m['generated'])} 个）")
-    print(f"扫描根: {get_skill_root()} + {get_generated_skills_dir()}" + (f" + {' '.join(lib_dirs)}" if lib_dirs else ""))
     if extra_meta:
         print(f"检索元数据补充: {extra_meta.keys() if hasattr(extra_meta, 'keys') else '?'} 已合并")
     print(f"符号表: {symbols_path}")
