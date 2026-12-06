@@ -1,0 +1,188 @@
+#!/usr/bin/env python3
+"""skill-runner build: 扫描 SKILL.md → 符号表 + dag.yaml + 校验。
+
+扫描范围（默认）:
+  1. 原位技能根（skill-runner 所在目录的父目录，用户主动维护的技能）
+  2. XDG 生成目录（$XDG_DATA_HOME/skill-runner/skills/，自动生成的技能）
+  3. --lib-dir 显式追加的库目录
+
+检索元数据补充: metadata.extra.json（默认 skill-runner 目录下，--extra 可覆盖）
+  caller 维护中英文 tags/aliases/description_zh，build 时合并进符号表——不改原技能。
+
+输出（默认）: $XDG_DATA_HOME/skill-runner/ 下的 symbols.json + dag.yaml
+  --out 可覆盖输出位置（此时 lookup 需用 --symbols 指定对应符号表）
+
+用法:
+    python build.py
+    python build.py --lib-dir /path/to/lib
+    python build.py --out /tmp
+"""
+
+import argparse
+import datetime
+import json
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from common import (
+    get_extra_meta_path,
+    get_generated_skills_dir,
+    get_skill_root,
+    parse_frontmatter,
+    scan_skill_mds,
+)
+
+VALID_TYPES = {"specialized", "business"}
+
+
+def load_extra_meta(path: Path | None) -> dict:
+    """读取检索元数据补充表（caller 维护）。不存在/损坏返回 {}。"""
+    if path is None or not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError):
+        print(f"[warn] metadata.extra.json 解析失败: {path}")
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="skill-runner build")
+    ap.add_argument("--lib-dir", nargs="*", default=[], help="额外库目录")
+    ap.add_argument("--out", default=None, help="输出目录（默认 $XDG_DATA_HOME/skill-runner/）")
+    ap.add_argument("--extra", default=None, help="检索元数据补充表路径（默认 skill-runner/metadata.extra.json）")
+    args = ap.parse_args()
+
+    skill_mds = [(name, path) for name, path in sorted(scan_skill_mds(args.lib_dir).items())]
+
+    if not skill_mds:
+        print("[warn] 未发现任何技能")
+        return 0
+
+    extra_meta = load_extra_meta(Path(args.extra) if args.extra else get_extra_meta_path())
+
+    symbols: dict[str, dict] = {}
+    errors: list[str] = []
+    warnings: list[str] = []
+
+    for name, sk in skill_mds:
+        text = sk.read_text(encoding="utf-8")
+        fm = parse_frontmatter(text)
+        if not fm:
+            warnings.append(f"{name}: 无 frontmatter 或格式错误")
+            continue
+        if "name" in fm and fm["name"] != name:
+            warnings.append(f"{name}: frontmatter name({fm['name']}) 与目录名不一致")
+        stype = fm.get("type", "specialized")
+        if stype not in VALID_TYPES:
+            warnings.append(f"{name}: type 字段非法 '{stype}'（应为 specialized/business）")
+        reqs = fm.get("requires_skills", []) or []
+        if isinstance(reqs, str):
+            reqs = [r.strip() for r in reqs.split(",") if r.strip()]
+        if stype == "business" and not reqs:
+            warnings.append(f"{name}: type=business 但无 requires_skills（业务 skill 应声明依赖）")
+        if stype == "specialized" and reqs:
+            warnings.append(f"{name}: type=specialized 但有 requires_skills（专精 skill 应为叶子）")
+        tags = fm.get("tags", []) or []
+        if isinstance(tags, str):
+            tags = [t.strip() for t in tags.split(",") if t.strip()]
+
+        # 合并 caller 维护的检索元数据（不改原技能）
+        extra = extra_meta.get(name, {}) or {}
+        merged_tags = list(dict.fromkeys(list(tags) + list(extra.get("tags", []) or [])))
+        symbols[name] = {
+            "path": str(sk),
+            "description": fm.get("description", ""),
+            "description_zh": extra.get("description_zh", ""),
+            "aliases": list(extra.get("aliases", []) or []),
+            "type": stype,
+            "accepts": fm.get("accepts", ""),
+            "produces": fm.get("produces", ""),
+            "requires_skills": reqs,
+            "tags": merged_tags,
+            "generated": bool(fm.get("generated_by")),
+            "created": fm.get("created", ""),
+        }
+
+    # 校验: 依赖完整（缺失仅提醒——skill 是指南非强制依赖，agent 可能临时补能力）+ 环检测（硬错误）
+    names = set(symbols)
+    for name, meta in symbols.items():
+        for dep in meta["requires_skills"]:
+            if dep not in names:
+                warnings.append(f"{name}: requires_skills 引用不存在的技能 '{dep}'（仅提醒）")
+
+    def detect_cycle() -> str | None:
+        visited: set[str] = set()
+        stack: set[str] = set()
+        for start in names:
+            if start in visited:
+                continue
+            st = [start]
+            while st:
+                cur = st[-1]
+                if cur not in visited:
+                    visited.add(cur)
+                    stack.add(cur)
+                    deps = symbols[cur]["requires_skills"]
+                    for d in deps:
+                        if d not in symbols:
+                            continue
+                        if d in stack:
+                            return f"依赖环: {' -> '.join(list(stack) + [d])}"
+                        if d not in visited:
+                            st.append(d)
+                            break
+                    else:
+                        st.pop()
+                        stack.discard(cur)
+                else:
+                    st.pop()
+                    stack.discard(cur)
+        return None
+
+    cycle = detect_cycle()
+    if cycle:
+        errors.append(cycle)
+
+    # 输出（默认 XDG 数据根）
+    out_dir = Path(args.out) if args.out else get_generated_skills_dir().parent
+    out_dir.mkdir(parents=True, exist_ok=True)
+    symbols_path = out_dir / "symbols.json"
+    payload = {"_meta": {"generated_at": datetime.datetime.now().isoformat(timespec="seconds"),
+                         "skill_count": len(symbols),
+                         "extra_meta": str(Path(args.extra) if args.extra else get_extra_meta_path())}, **symbols}
+    symbols_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    dag_lines = ["# skill-runner 依赖视图（build.py 自动生成，勿手改）", "skills:"]
+    for name in sorted(names):
+        deps = symbols[name]["requires_skills"]
+        dag_lines.append(f"  {name}:")
+        dag_lines.append(f"    type: {symbols[name]['type']}")
+        dag_lines.append(f"    generated: {str(symbols[name]['generated']).lower()}")
+        dag_lines.append(f"    requires: [{', '.join(deps)}]" if deps else "    requires: []")
+    dag_path = out_dir / "dag.yaml"
+    dag_path.write_text("\n".join(dag_lines) + "\n", encoding="utf-8")
+
+    print(f"扫描技能: {len(symbols)} 个（含生成 {sum(1 for m in symbols.values() if m['generated'])} 个）")
+    print(f"扫描根: {get_skill_root()} + {get_generated_skills_dir()}" + (f" + {' '.join(args.lib_dir)}" if args.lib_dir else ""))
+    if extra_meta:
+        print(f"检索元数据补充: {extra_meta.keys() if hasattr(extra_meta, 'keys') else '?'} 已合并")
+    print(f"符号表: {symbols_path}")
+    print(f"dag.yaml: {dag_path}")
+    if warnings:
+        print("提醒:")
+        for w in warnings:
+            print(f"  [warn] {w}")
+    if errors:
+        print("错误:")
+        for e in errors:
+            print(f"  [err] {e}")
+        return 1
+    print("校验: 通过 ✅（提醒项不阻塞）")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
