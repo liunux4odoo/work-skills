@@ -154,7 +154,8 @@ python scripts/patterns.py
 - 把整个 `skill-runner/` 目录放到目标 agent 的技能目录（如 QwenPaw 的 `skills/`、Claude 的 `.claude/skills/`、Codex 的 `.codex/skills/` 等），与其它技能同级
 - 平台扫描器加载 SKILL.md 后即可用；脚本不依赖 QwenPaw 特有机制，跨平台（read_file 为通用加载通道）
 - 首次使用前先 `python scripts/build.py` 生成符号表（本技能装在哪里，就扫描它父目录下的其它技能）
-- 需要自定义扫描范围时：`python scripts/config.py add <目录>` 持久登记额外技能目录（list/add/remove 管理），或 `--lib-dir` 临时追加
+- 需要自定义扫描范围时：`python scripts/config.py add <目录>` 持久登记额外技能目录（list/add/remove 管理，**add/remove 会自动重新 build**），或 `--lib-dir` 临时追加
+- 自动 build 后若提示"有提醒项需你配合处理"（如依赖缺失、frontmatter 格式问题），请处理后手动重跑 `python scripts/build.py` 更新符号表
 
 ## 快速开始
 

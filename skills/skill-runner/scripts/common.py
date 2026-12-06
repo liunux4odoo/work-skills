@@ -132,6 +132,11 @@ def scan_skill_mds(extra_dirs: list[str] | None = None) -> dict[str, Path]:
         root = Path(d)
         if not root.is_dir():
             continue
+        # 目录本身是技能（含 SKILL.md）→ 直接收录；否则按技能根扫描其子目录
+        if (root / "SKILL.md").exists():
+            if root.name not in found:
+                found[root.name] = root / "SKILL.md"
+            continue
         for child in sorted(root.iterdir()):
             if child.is_dir() and (child / "SKILL.md").exists() and child.name not in found:
                 found[child.name] = child / "SKILL.md"

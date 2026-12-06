@@ -13,6 +13,7 @@
 
 import argparse
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -22,6 +23,48 @@ from common import get_config_path, get_data_root, load_config, save_config
 
 def _normalize(p: str) -> str:
     return str(Path(p).expanduser().resolve())
+
+
+# 需要 caller 配合的 build 提醒关键字（符号表不完整，需处理后重跑 build）
+NEED_CALLER_WARNINGS = (
+    "无 frontmatter",
+    "requires_skills 引用不存在的技能",
+    "frontmatter name",
+    "type 字段非法",
+)
+
+
+def _auto_build() -> int:
+    """加减目录后自动重新 build。返回 0 = 自动完成；1 = 需要 caller 配合（提示用户重跑）。"""
+    script = Path(__file__).resolve().parent / "build.py"
+    print("\n自动重新 build ...")
+    try:
+        result = subprocess.run(
+            [sys.executable, str(script)],
+            cwd=Path(__file__).resolve().parent.parent,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+    except OSError as e:
+        print(f"[warn] 自动 build 失败: {e}")
+        print("请手动运行: python scripts/build.py")
+        return 1
+    out = (result.stdout or "") + (result.stderr or "")
+    sys.stdout.write(result.stdout or "")
+    sys.stderr.write(result.stderr or "")
+
+    if result.returncode != 0:
+        print("\n⚠️  build 未通过（存在硬错误），符号表未更新。")
+        print("   请处理上述错误后重新运行: python scripts/build.py")
+        return 1
+    # 返回 0 但有关键提醒（依赖缺失/frontmatter 错误等，符号表不完整）
+    if any(kw in out for kw in NEED_CALLER_WARNINGS):
+        print("\n⚠️  有提醒项需你配合处理（符号表可能不完整）。")
+        print("   处理后可重新运行: python scripts/build.py")
+        return 1
+    print("\n✅ 符号表已自动更新")
+    return 0
 
 
 def cmd_list() -> int:
@@ -48,7 +91,7 @@ def cmd_add(path: str) -> int:
     cfg["lib_dirs"] = dirs
     save_config(cfg)
     print(f"已添加: {norm}")
-    return 0
+    return _auto_build()
 
 
 def cmd_remove(path: str) -> int:
@@ -68,7 +111,7 @@ def cmd_remove(path: str) -> int:
     cfg["lib_dirs"] = dirs
     save_config(cfg)
     print(f"已移除: {matched[0]}")
-    return 0
+    return _auto_build()
 
 
 def cmd_show() -> int:
