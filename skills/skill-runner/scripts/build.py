@@ -76,7 +76,8 @@ def main() -> int:
     # 扫描范围 = 原位 + 生成目录 + config lib_dirs + --lib-dir 临时追加
     lib_dirs = get_config_lib_dirs()
     lib_dirs = list(dict.fromkeys(lib_dirs + list(args.lib_dir or [])))
-    skill_mds = [(name, path) for name, path in sorted(scan_skill_mds(lib_dirs).items())]
+    skill_mds, sources = scan_skill_mds(lib_dirs)
+    skill_mds = [(name, path) for name, path in sorted(skill_mds.items())]
 
     if not skill_mds:
         print("[warn] 未发现任何技能")
@@ -108,6 +109,13 @@ def main() -> int:
     symbols: dict[str, dict] = {}
     errors: list[str] = []
     warnings: list[str] = []
+
+    # 同名覆盖提醒：技能同时存在于多个扫描源时，按顺序后者覆盖前者
+    for name, srcs in sources.items():
+        if len(srcs) > 1:
+            warnings.append(
+                f"{name}: 同名技能存在于多个扫描源（{'、'.join(str(s) for s in srcs)}），按扫描顺序已采用 {srcs[-1]}"
+            )
 
     for name, sk in skill_mds:
         text = sk.read_text(encoding="utf-8")

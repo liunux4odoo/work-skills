@@ -115,34 +115,45 @@ def parse_frontmatter(text: str) -> dict:
     return {str(k).lower(): _yaml_to_basic(v) for k, v in data.items()}
 
 
-def scan_skill_mds(extra_dirs: list[str] | None = None) -> dict[str, Path]:
-    """扫描全部技能根（原位 + XDG 生成 + 额外库目录），排除自身。
+def get_scan_roots(extra_dirs: list[str] | None = None) -> list[Path]:
+    """有序扫描源：1. 技能根（"."，本技能安装目录）→ 2. 生成目录（generated）→ 3. 用户额外目录。"""
+    roots = [get_skill_root(), get_generated_skills_dir()]
+    for d in (extra_dirs or []):
+        roots.append(Path(d))
+    return roots
 
-    返回 {技能名: SKILL.md 路径}。供 build.py / patterns.py 共享，保证扫描范围一致。
+
+def scan_skill_mds(extra_dirs: list[str] | None = None) -> tuple[dict[str, Path], dict[str, list[Path]]]:
+    """扫描全部技能根，同名技能按扫描源顺序逐层覆盖（后源覆盖前源）。
+
+    扫描源顺序（get_scan_roots）：
+      1. 技能根（"."，即 skill-runner 所在目录的父目录，本地安装的专精工具）
+      2. 生成技能目录（"generated"，<数据根>/skills/）
+      3. 用户配置的额外目录（lib_dirs，如共享池）
+    "." 一般是安装的专精工具，可被用户自定义技能覆盖——同名时后者覆盖前者。
+
+    返回 (found, sources)：
+      found:   {技能名: SKILL.md 路径}（覆盖后最终收录）
+      sources: {技能名: [有序来源 SKILL.md 路径...]}（len>1 表示发生过同名覆盖，供 build 提醒）
     """
     skill_dir = get_skill_dir()
     found: dict[str, Path] = {}
-    for root in [get_skill_root(), get_generated_skills_dir()]:
+    sources: dict[str, list[Path]] = {}
+    for root in get_scan_roots(extra_dirs):
         if not root.is_dir():
+            continue
+        # 目录本身是技能（含 SKILL.md）→ 直接收录（单技能目录语义，适用于任意扫描源）
+        if (root / "SKILL.md").exists():
+            found[root.name] = root / "SKILL.md"
+            sources.setdefault(root.name, []).append(root / "SKILL.md")
             continue
         for child in sorted(root.iterdir()):
             if not child.is_dir() or child.name.startswith("."):
                 continue
             if child.resolve() == skill_dir.resolve():
-                continue
+                continue  # 排除 skill-runner 自身
             sk = child / "SKILL.md"
             if sk.exists():
-                found[child.name] = sk
-    for d in (extra_dirs or []):
-        root = Path(d)
-        if not root.is_dir():
-            continue
-        # 目录本身是技能（含 SKILL.md）→ 直接收录；否则按技能根扫描其子目录
-        if (root / "SKILL.md").exists():
-            if root.name not in found:
-                found[root.name] = root / "SKILL.md"
-            continue
-        for child in sorted(root.iterdir()):
-            if child.is_dir() and (child / "SKILL.md").exists() and child.name not in found:
-                found[child.name] = child / "SKILL.md"
-    return found
+                found[child.name] = sk  # 后者覆盖前者（用户自定义可覆盖安装的专精工具）
+                sources.setdefault(child.name, []).append(sk)
+    return found, sources

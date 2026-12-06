@@ -18,7 +18,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common import get_config_path, get_data_root, load_config, save_config
+from common import get_config_path, get_data_root, get_generated_skills_dir, get_scan_roots, get_skill_root, load_config, save_config
 
 
 def _normalize(p: str) -> str:
@@ -137,9 +137,15 @@ def cmd_show() -> int:
     cfg = load_config()
     print(f"数据根: {get_data_root()}")
     print(f"配置文件: {get_config_path()}")
-    print(f"额外技能目录 ({len(cfg.get('lib_dirs', []))}):")
-    for d in cfg.get("lib_dirs", []):
+    lib_dirs = list(cfg.get("lib_dirs", []))
+    print(f"额外技能目录 ({len(lib_dirs)}):")
+    for d in lib_dirs:
         print(f"  {d}")
+    print("扫描源顺序（同名技能后者覆盖前者）:")
+    print(f"  1. .（技能根）        {get_skill_root()}")
+    print(f"  2. generated（生成）  {get_generated_skills_dir()}")
+    for i, d in enumerate(lib_dirs, start=3):
+        print(f"  {i}. 用户配置          {d}")
     return 0
 
 

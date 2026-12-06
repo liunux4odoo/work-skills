@@ -74,7 +74,7 @@ def main() -> int:
     ap.add_argument("--lib-dir", nargs="*", default=[], help="额外库目录")
     args = ap.parse_args()
 
-    skill_mds = scan_skill_mds(args.lib_dir)
+    skill_mds, _ = scan_skill_mds(args.lib_dir)
 
     if not skill_mds:
         print("未发现技能")
