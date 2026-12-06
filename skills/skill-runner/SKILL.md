@@ -156,6 +156,7 @@ python scripts/patterns.py
 - 首次使用前先 `python scripts/build.py` 生成符号表（本技能装在哪里，就扫描它父目录下的其它技能）
 - 需要自定义扫描范围时：`python scripts/config.py add <目录>` 持久登记额外技能目录（list/add/remove 管理，**add/remove 会自动重新 build**），或 `--lib-dir` 临时追加
 - 自动 build 后若提示"有提醒项需你配合处理"（如依赖缺失、frontmatter 格式问题），请处理后手动重跑 `python scripts/build.py` 更新符号表
+- 自动 build 后若提示"部分技能缺少中文检索元信息"：符号表已更新可用，但中文检索可能 miss——可在 `<数据根>/metadata.extra.json` 给对应技能补充中文 `tags`/`aliases`/`description_zh` 后重跑 build 增强检索（不改原技能）
 
 ## 快速开始
 

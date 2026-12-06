@@ -36,6 +36,7 @@ from common import (
     get_generated_skills_dir,
     get_skill_dir,
     get_skill_root,
+    has_cjk,
     parse_frontmatter,
     scan_skill_mds,
 )
@@ -147,12 +148,22 @@ def main() -> int:
             "created": fm.get("created", ""),
         }
 
-    # 校验: 依赖完整（缺失仅提醒——skill 是指南非强制依赖，agent 可能临时补能力）+ 环检测（硬错误）
+    # 校验: 依赖完整（缺失仅提醒——skill 是辅助非强制依赖，agent 可能临时补能力）+ 环检测（硬错误）
     names = set(symbols)
     for name, meta in symbols.items():
         for dep in meta["requires_skills"]:
             if dep not in names:
                 warnings.append(f"{name}: requires_skills 引用不存在的技能 '{dep}'（仅提醒）")
+
+    # 校验: 中文检索元信息完整性（合并后无中文 tags/aliases/desc_zh → 中文检索 miss，需 caller 补充）
+    for name, meta in symbols.items():
+        zh_tags = [t for t in meta.get("tags", []) if has_cjk(t)]
+        zh_aliases = [a for a in meta.get("aliases", []) if has_cjk(a)]
+        zh_desc = meta.get("description_zh", "") or ""
+        if not zh_tags and not zh_aliases and not zh_desc:
+            warnings.append(
+                f"{name}: 缺少中文检索元信息（中文检索会 miss）——可在 {get_extra_meta_path()} 补充 tags/aliases/description_zh 后重跑 build"
+            )
 
     def detect_cycle() -> str | None:
         visited: set[str] = set()

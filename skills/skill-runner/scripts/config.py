@@ -33,6 +33,9 @@ NEED_CALLER_WARNINGS = (
     "type 字段非法",
 )
 
+# 元信息补充类提醒（符号表完整，仅中文检索可能 miss；caller 可补 metadata 后重跑 build）
+META_ZH_WARNING = "缺少中文检索元信息"
+
 
 def _auto_build() -> int:
     """加减目录后自动重新 build。返回 0 = 自动完成；1 = 需要 caller 配合（提示用户重跑）。"""
@@ -58,7 +61,11 @@ def _auto_build() -> int:
         print("\n⚠️  build 未通过（存在硬错误），符号表未更新。")
         print("   请处理上述错误后重新运行: python scripts/build.py")
         return 1
-    # 返回 0 但有关键提醒（依赖缺失/frontmatter 错误等，符号表不完整）
+    # 元信息补充类提醒：符号表完整，仅提示 caller 可补中文检索元信息（不视为失败）
+    if META_ZH_WARNING in out:
+        print("\n📝 提示: 部分技能缺少中文检索元信息（中文检索可能 miss）。")
+        print("   如需补全，编辑 <数据根>/metadata.extra.json 添加 tags/aliases/description_zh 后重跑 build")
+    # 符号表不完整类提醒（依赖缺失/frontmatter 错误等）
     if any(kw in out for kw in NEED_CALLER_WARNINGS):
         print("\n⚠️  有提醒项需你配合处理（符号表可能不完整）。")
         print("   处理后可重新运行: python scripts/build.py")

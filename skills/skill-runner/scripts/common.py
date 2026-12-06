@@ -80,6 +80,11 @@ def save_config(cfg: dict) -> None:
     )
 
 
+def has_cjk(s: str) -> bool:
+    """判断字符串是否含中文（CJK 统一表意文字）。"""
+    return any("\u4e00" <= ch <= "\u9fff" for ch in s)
+
+
 def get_config_lib_dirs() -> list[str]:
     """从 config.json 读取额外技能目录列表。"""
     return list(load_config().get("lib_dirs", []) or [])
