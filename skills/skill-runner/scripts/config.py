@@ -44,7 +44,7 @@ def _auto_build() -> int:
     try:
         result = subprocess.run(
             [sys.executable, str(script)],
-            # 继承调用者 cwd：build 的规则同步检查目标 = 调用方工作目录的 AGENTS.md
+            cwd=Path(__file__).resolve().parent.parent,
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -140,33 +140,6 @@ def cmd_show() -> int:
     print(f"额外技能目录 ({len(cfg.get('lib_dirs', []))}):")
     for d in cfg.get("lib_dirs", []):
         print(f"  {d}")
-    rs = cfg.get("rule_sync") or {}
-    print(f"技能路由规则同步: mode={rs.get('mode', 'ask')} file={rs.get('file', 'AGENTS.md')}")
-    return 0
-
-
-def cmd_rule(mode=None, file=None, apply=False) -> int:
-    """技能路由规则同步管理：查看状态 / 设置 mode・file / 强制写入。"""
-    import rule
-    cfg = load_config()
-    rs = dict(cfg.get("rule_sync") or {})
-    changed = False
-    if mode is not None:
-        rs["mode"] = mode
-        changed = True
-    if file is not None:
-        rs["file"] = file
-        changed = True
-    if changed:
-        cfg["rule_sync"] = rs
-        save_config(cfg)
-        print(f"已设置 rule_sync: mode={rs.get('mode', 'ask')} file={rs.get('file', 'AGENTS.md')}")
-    else:
-        print(f"rule_sync: mode={rs.get('mode', 'ask')} file={rs.get('file', 'AGENTS.md')}")
-        print(f"目标文件: {rule.target_path()}")
-    if apply:
-        print()
-        return rule.apply_rule()
     return 0
 
 
@@ -183,11 +156,6 @@ def main() -> int:
     rm_p = sub.add_parser("remove", help="删除额外技能目录")
     rm_p.add_argument("dir", help="目录路径（绝对路径或原名）")
 
-    rule_p = sub.add_parser("rule", help="技能路由规则同步（查看/设置/应用）")
-    rule_p.add_argument("--mode", choices=["ask", "auto", "off"], help="设置同步模式（ask=每次提示 / auto=自动写入 / off=不更新）")
-    rule_p.add_argument("--file", help="设置规则文件路径（相对 cwd 或绝对）")
-    rule_p.add_argument("--apply", action="store_true", help="强制写入/更新规则文件（用户确认后）")
-
     args = ap.parse_args()
 
     if args.cmd == "list":
@@ -198,8 +166,6 @@ def main() -> int:
         return cmd_add(args.dir)
     if args.cmd == "remove":
         return cmd_remove(args.dir)
-    if args.cmd == "rule":
-        return cmd_rule(mode=args.mode, file=args.file, apply=args.apply)
     ap.error(f"未知子命令: {args.cmd}")
     return 2
 

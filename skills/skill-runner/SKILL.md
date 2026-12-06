@@ -158,31 +158,13 @@ python scripts/patterns.py
 - 自动 build 后若提示"有提醒项需你配合处理"（如依赖缺失、frontmatter 格式问题），请处理后手动重跑 `python scripts/build.py` 更新符号表
 - 自动 build 后若提示"部分技能缺少中文检索元信息"：符号表已更新可用，但中文检索可能 miss——可在 `<数据根>/metadata.extra.json` 给对应技能补充中文 `tags`/`aliases`/`description_zh` 后重跑 build 增强检索（不改原技能）
 
-## 接入 agent 工作规则（让每个 agent 自动知道何时用技能）
+## 接入 agent 工作规则（caller 工作纪律）
 
-**目标**：目标 agent 的 `AGENTS.md`（或工作区/项目规则文件）里加一小段路由规则，让它在**执行任务前先查询可用技能**。规则保持极简——如何查、如何选都在本 SKILL.md 里，caller 加载后自行掌握，AGENTS.md 无需维护。
+skill-runner 是"技能的路由器"，但它不会自己出现在任务里——需要 caller（使用技能的 agent）遵守一条工作纪律：
 
-**手动拷贝模板**（静态文本，一次接入永久有效）：
+> 执行任务前，先使用 skill-runner 技能查询可用技能
 
-```
-<!-- skill-runner-rule:start -->
-## 技能路由（skill-runner）
-
-执行任务前，先使用 skill-runner 技能查询可用技能；如何查询、如何选择以该技能说明为准。
-<!-- skill-runner-rule:end -->
-```
-
-**自动写入**（模板静态，无触发词维护；只在未接入/版本变化时提示）：
-
-- `python scripts/build.py` 结束后自动检查**调用时工作目录**（非技能安装目录）的 `AGENTS.md`：
-  - 已接入且为最新版本 → 静默
-  - 未接入 / 版本变化 → 按模式处理（见下）
-- 模式与目标文件在 `<数据根>/config.json` 的 `rule_sync` 字段维护（`python scripts/config.py rule` 管理）：
-  - `--mode ask`（默认）→ 只提示，用户确认后运行 `python scripts/config.py rule --apply` 写入/更新
-  - `--mode auto` → 自动写入/更新（写入前备份为 `<文件>.bak`）
-  - `--mode off` → 完全不更新（用户可能已把规则写到了别的位置）
-  - `--file <路径>` → 指定要维护的规则文件（相对 cwd 或绝对），默认 `AGENTS.md`
-- 规则块由 `<!-- skill-runner-rule:start/end -->` 标记包裹，重复写入不会堆积，更新时原位替换
+这条规则与技能本身无关，是 caller 的工作纪律。给任意 agent 接入时，把上面这一句拷到它的 `AGENTS.md`（或工作区/项目规则文件）即可；如何查询、如何选择由 caller 加载本 SKILL.md 后自行掌握。
 
 ## 快速开始
 
