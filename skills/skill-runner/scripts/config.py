@@ -94,6 +94,18 @@ def cmd_add(path: str) -> int:
     if norm in dirs:
         print(f"已存在（跳过）: {norm}")
         return 0
+    # 去重 2：包含/被包含关系（scan_skill_mds 只扫一层直接子目录，仅检查直接父子）
+    #   - 新目录是已添加目录的直接子目录 → 会被父目录扫到，无需单独添加
+    #   - 新目录是已添加目录的直接父目录 → 会重复扫到已添加的子目录
+    norm_p = Path(norm)
+    for d in dirs:
+        d_p = Path(_normalize(d))
+        if norm_p.parent == d_p:
+            print(f"[error] 目录 {norm} 已被 {d} 包含（直接子目录），build 会自动扫到，无需单独添加")
+            return 1
+        if d_p.parent == norm_p:
+            print(f"[error] 目录 {norm} 包含已添加的 {d}（直接父目录），build 会重复扫描；如需改为包含目录请先 remove {d}")
+            return 1
     dirs.append(norm)
     cfg["lib_dirs"] = dirs
     save_config(cfg)
