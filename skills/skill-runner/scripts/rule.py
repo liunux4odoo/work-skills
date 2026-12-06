@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common import get_skill_dir, load_config
+from common import load_config
 
 RULE_START = "<!-- skill-runner-rule:start -->"
 RULE_END = "<!-- skill-runner-rule:end -->"
@@ -23,17 +23,12 @@ DEFAULT_MODE = "ask"
 
 
 def build_rule_text() -> str:
-    """生成静态 lookup-first 接入规则块（含标记）。仅路径部分随安装位置生成。"""
-    skill_dir = get_skill_dir()
+    """生成静态接入规则块（含标记）。极简：只要求先查询，细节在 SKILL.md 由 caller 自行掌握。"""
     lines = [
         RULE_START,
         "## 技能路由（skill-runner）",
         "",
-        "接到任务后，先运行可用技能查询（lookup），根据查询结果决定是否使用技能：",
-        f"- 查询: python {skill_dir}/scripts/lookup.py \"任务描述\"（技能不在列表时先用 read_file {skill_dir}/SKILL.md 了解用法）",
-        "- 有直接命中（direct）→ 按该技能执行",
-        "- 有推荐（recommended）→ 视情况选用或询问用户",
-        "- 无命中 → 按常规方式直接执行（如反复无命中可询问用户是否创建技能）",
+        "执行任务前，先使用 skill-runner 技能查询可用技能；如何查询、如何选择以该技能说明为准。",
         RULE_END,
     ]
     return "\n".join(lines) + "\n"
