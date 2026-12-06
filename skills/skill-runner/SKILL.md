@@ -10,29 +10,13 @@ tags: [技能, skill, 路由, 组合, 编排, 检索]
 
 # skill-runner
 
-技能组合语言的解释器。以专精工具 skill 为积木（库），以业务过程 skill 为模块化函数，把用户需求翻译成可执行的 skill 调用序列。只维护最小运行核心，其它能力全部复用外部 agent 环境。
-
-## 适用场景
-
-- 任务需要组合多个技能完成（如"调研→报告→docx"一条龙）
-- 需要查找/推荐完成某任务的技能
-- 需要创建新技能（用户要求，或复盘信号触发）
-- 需要检测重复模式、重构技能结构
-
-## 输入 / 输出（协商式契约）
-
-- 输入：任务描述（自然语言）；维护请求（发现/创建/重构）
-- 输出：路由结果 + 执行指导；候选/草案建议（确认后才落盘）
-
-> 契约是协商式的：由执行 agent 结合上下文自主决定。
+技能组合语言的解释器：把用户需求路由到正确的 skill 并驱动执行。
 
 ## 日常执行流程
 
 ### 步骤1：检索路由
 
-- 调用: scripts/lookup.py
-- 输入: 用户任务描述
-- 输出: direct（直接命中）+ recommended（推荐列表）
+调用 `scripts/lookup.py` 得到 direct（直接命中）+ recommended（推荐列表）（参数与匹配优先级见 `references/USAGE.md`「lookup.py」）：
 
 ```bash
 python scripts/lookup.py "<任务描述>" --top 5
@@ -40,33 +24,19 @@ python scripts/lookup.py "<任务描述>" --top 5
 
 ### 步骤2：决策
 
-- 调用: 无（caller 决策）
-- 输入: lookup 结果
-- 输出: 执行路径选择
-
-- 有 direct → 直接用该 skill（内部如何组织子 skill 是它自己的事，不展开函数体）
+- 有 direct → 直接用该 skill（内部如何组织子 skill 是它自己的事，不展开）
 - 无 direct → 从 recommended 选，或请用户拍板
-- 都不合适 / 想全局看一遍 → **兜底浏览**（scripts/browse.py 按 DAG 层级游走，名称+单语言描述+元信息，agent 自行挑选）
-
-```bash
-python scripts/browse.py                                    # 层级概览
-python scripts/browse.py --level 2 --from 1 --to 3          # 横向：第 2 层第 1~3 个
-python scripts/browse.py --walk drawio --dir up             # 纵向：谁依赖 drawio
-python scripts/browse.py --walk demo-l1 --dir down --depth 3   # 纵向：依赖链限深
-python scripts/browse.py --lang en                          # 英文输出（默认 zh 中文优先）
-```
-
+- 都不合适 / 想全局看一遍 → 兜底浏览 `scripts/browse.py`（层级概览 / `--level` 横向 / `--walk` 纵向，`--lang zh|en` 切换语言；用法见 `references/USAGE.md`「browse.py」）
 - 仍无合适 → 走下方"维护功能"（发现候选 / 创建新技能），**须用户同意**
 
 ### 步骤3：执行
 
-- 调用: 被调 skill（由当前 agent 自行加载）
-- 输入: 执行计划
-- 输出: 任务结果 + 使用情况写回
+加载被调 skill 并按其 SKILL.md 说明执行：
 
-加载优先级：已安装 → Skill 工具按名加载；未安装/路径外 → read_file 读其 SKILL.md 按其说明执行（脚本用 SKILL.md 中给出的路径）。
+- 已安装 → Skill 工具按名加载
+- 未安装 / 路径外 → `read_file` 读其 SKILL.md 按其说明执行
 
-**使用后写回**：实际用了某个技能后，用 scripts/record.py 记录使用情况——**评价 = 分数 + 简要说明**，供 clean.py 判断真实使用：
+使用后写回（评价 = 分数 + 简要说明；字段说明见 `references/USAGE.md`「record.py」）：
 
 ```bash
 python scripts/record.py <技能名> --rating 4 --note "中文检索命中，图表生成顺利"
@@ -74,122 +44,43 @@ python scripts/record.py <技能名> --rating 4 --note "中文检索命中，图
 
 ### 步骤4：复盘（可选，轻量）
 
-- 调用: 无
-- 输入: 本次任务命中情况与执行情况
-- 输出: 一行技能建议（不自动执行）
-
-触发信号：符号表未命中 → 建议创建；调用序列与既往重复 → 建议抽取模块；能力缺口 → 建议发现/创建。
+- 触发信号：符号表未命中 → 建议创建；调用序列与既往重复 → 建议抽取模块；能力缺口 → 建议发现/创建
+- 输出一行技能建议（不自动执行）
 
 ## 维护功能（单独调用，非日常流程）
 
-以下功能按需独立调用，不属于任务执行流程：
+| 功能 | 操作 |
+|---|---|
+| 构建 / 更新索引 | `python scripts/build.py`（符号表 + dag.yaml + 校验报告） |
+| 发现候选 | 加载 find-skills（库技能）→ 候选列表（只给建议，不自动安装） |
+| 创建新技能 | 查重 → 用 templates/skill-template.md 生成草案 → build 校验 → **用户确认** → 落盘 `<数据根>/skills/<name>/` → 重跑 build |
+| 维护检索元数据 | 编辑 `<数据根>/metadata.extra.json`（aliases/tags/description_zh，不改原技能）→ 重跑 build |
+| 清理自生成技能 | `python scripts/clean.py --dry-run` 审阅候选 → `--yes` 确认（移入 trash，不永久删除）→ 重跑 build |
+| 重构 | `python scripts/patterns.py`（L1 依赖路径 + L2 步骤模式候选 → LLM 判断 → 用户拍板 → 抽取） |
 
-### 构建 / 更新索引
-
-- 调用: scripts/build.py
-- 输入: 技能目录变化（新增/修改/删除）
-- 输出: 符号表 symbols.json + dag.yaml + 校验报告
-
-```bash
-python scripts/build.py
-```
-
-### 发现候选
-
-- 调用: find-skills（库技能，按需加载）
-- 输入: 任务缺口
-- 输出: 候选列表（只给建议，不自动安装）
-
-### 创建新技能
-
-- 调用: 无（agent 写文件能力 + templates/skill-template.md 骨架）
-- 输入: 需求（用户要求 / 复盘信号）
-- 输出: 新 SKILL.md 草案（用户审阅确认后落盘）
-
-流程：查重（lookup + find-skills）→ 用模板生成（自动填 generated_by/created）→ build.py 校验 → 用户确认 → 落盘 → 重跑 build.py
-
-**落盘位置（默认）**：`<数据根>/skills/<技能名>/SKILL.md`（默认 `<skill-runner 安装目录>/data/skills/`）——用户明确指定位置时才放指定处。这样原目录保持"用户主动安装/维护"的精简集，自动生成的技能独立管理、可定期清理。
-
-### 维护检索元数据（不改原技能）
-
-现有技能可能缺中英文 tags / 描述。**不修改原 SKILL.md**，在 `metadata.extra.json`（本技能目录下，caller 维护）中补充，build.py 合并进符号表：
-
-```json
-{
-  "drawio": {
-    "aliases": ["drawio", "画图"],
-    "tags": ["画图", "架构图", "流程图", "diagram"],
-    "description_zh": "创建、修改、重构 draw.io 图表文件"
-  }
-}
-```
-
-字段：`aliases`=名称别名（中英文）、`tags`=中英文触发词、`description_zh`=中文描述。修改后用 `--extra <path>` 可指定其它表。
-
-### 清理自生成技能
-
-- 调用: scripts/clean.py
-- 输入: 全部自生成技能 + usage 记录
-- 输出: 闲置候选列表 → 用户确认 → 移入 trash（不永久删除）
-
-```bash
-python scripts/clean.py --dry-run          # 审阅候选（默认 90 天阈值）
-python scripts/clean.py --yes              # 确认执行（移入 <数据根>/trash/）
-```
-
-候选条件：位于生成目录 + 无技能依赖它 + 创建超 90 天 + 最近 90 天未被 lookup 直接命中。清理后重跑 build.py 更新符号表。
-
-### 重构
-
-- 调用: scripts/patterns.py
-- 输入: 全部技能
-- 输出: L1 依赖路径 + L2 步骤模式重复候选 → LLM 判断 → 用户拍板 → 抽取（走上方"创建新技能"流程）
-
-```bash
-python scripts/patterns.py
-```
+> 各脚本详细用法（build.py / config.py / clean.py / patterns.py 等的参数、示例、候选条件）见 `references/USAGE.md`「脚本详细用法」各节。
 
 ## 安装 / 接入
 
-- 把整个 `skill-runner/` 目录放到目标 agent 的技能目录（如 QwenPaw 的 `skills/`、Claude 的 `.claude/skills/`、Codex 的 `.codex/skills/` 等），与其它技能同级
-- 平台扫描器加载 SKILL.md 后即可用；脚本不依赖 QwenPaw 特有机制，跨平台（read_file 为通用加载通道）
-- 首次使用前先 `python scripts/build.py` 生成符号表（本技能装在哪里，就扫描它父目录下的其它技能）
-- 需要自定义扫描范围时：`python scripts/config.py add <目录>` 持久登记额外技能目录（list/add/remove 管理，**add/remove 会自动重新 build**），或 `--lib-dir` 临时追加
-- **扫描源顺序（同名覆盖）**：`python scripts/config.py show` / `order` 查看完整顺序，`order <项1> <项2> ...` 可重排。默认 `.`（技能根，本技能安装目录）→ `generated`（生成目录）→ 用户配置目录（共享池等），同名技能**后者覆盖前者**。不同场景可调整，如共享池（所有 agent 共用）前移时，单 agent 专用技能可覆盖池内同名技能；build 发现同名会提醒"已采用哪个源"
-- 自动 build 后若提示"有提醒项需你配合处理"（如依赖缺失、frontmatter 格式问题），请处理后手动重跑 `python scripts/build.py` 更新符号表
-- 自动 build 后若提示"部分技能缺少中文检索元信息"：符号表已更新可用，但中文检索可能 miss——可在 `<数据根>/metadata.extra.json` 给对应技能补充中文 `tags`/`aliases`/`description_zh` 后重跑 build 增强检索（不改原技能）
-
-## 接入 agent 工作规则（caller 工作纪律）
-
-skill-runner 是"技能的路由器"，但它不会自己出现在任务里——需要 caller（使用技能的 agent）遵守一条工作纪律：
+- 把整个 `skill-runner/` 目录放到目标 agent 的技能目录（如 QwenPaw `skills/`、Claude `.claude/skills/`、Codex `.codex/skills/`），与其它技能同级
+- 首次使用前先 `python scripts/build.py` 生成符号表（扫描本技能父目录下的其它技能）
+- 自定义扫描范围：`python scripts/config.py add <目录>` 持久登记（add/remove 自动重新 build），或 `--lib-dir` 临时追加；`order` 可重排扫描源顺序（同名后者覆盖前者；用法见 `references/USAGE.md`「config.py」）
+- 接入 caller 工作纪律（拷到目标 agent 的 AGENTS.md / 规则文件）：
 
 > 执行任务前，先使用 skill-runner 技能查询可用技能
 
-这条规则与技能本身无关，是 caller 的工作纪律。给任意 agent 接入时，把上面这一句拷到它的 `AGENTS.md`（或工作区/项目规则文件）即可；如何查询、如何选择由 caller 加载本 SKILL.md 后自行掌握。
-
 ## 快速开始
 
-1. 生成符号表：`python scripts/build.py`（输出到本技能目录下 `data/`）
+1. 生成符号表：`python scripts/build.py`
 2. 测试检索：`python scripts/lookup.py "你的任务描述"`
 3. 正常使用：接到任务 → 检索路由 → 决策 → 执行
 
-## 路径约定
+## 注意事项（硬规则）
 
-| 内容 | 位置 |
-|---|---|
-| 编译产物（symbols.json / dag.yaml / usage.jsonl） | `<skill-runner 安装目录>/data/`（每个副本自带，多实例天然隔离；`SKILL_RUNNER_DATA_ROOT` 可显式覆盖） |
-| 检索元数据（metadata.extra.json）与扫描配置（config.json） | `<skill-runner 安装目录>/data/`（实例配置；首次 build 从 `templates/metadata.extra.example.json` 初始化） |
-| 自动生成技能（用户无明确指定时） | `<数据根>/skills/<name>/` |
-| 清理回收站 | `<数据根>/trash/` |
-| 用户主动安装/维护的技能 | 技能根（skill-runner 所在目录的父目录） |
-| 额外技能目录（想用但不常驻上下文的技能） | 任意位置，`python scripts/config.py add <目录>` 登记后 build 会扫描 |
-
-## 注意事项
-
-- **确认硬规则**：发现候选、安装、创建、重构抽取，一律先出建议/草案，用户拍板才执行——绝不自动落盘
+- **确认硬规则**：发现候选、安装、创建、重构抽取，一律先出建议/草案，**用户拍板才执行**——绝不自动落盘
 - **不背库**：元技能不含任何技能内容；库（专精/业务 skill）都在旁边的技能目录，按需加载
 - **直接命中不展开**：命中业务 skill 直接调用，不替它编排内部子 skill
-- **依赖缺失仅提醒**：skill 是帮助 caller 更高效完成任务的指南，不是强制依赖——requires_skills 引用的技能不存在时 build 只给提醒，agent 可临时补能力或先建依赖
-- **安装新技能后重跑 build**：用 skill-hub 安装/更新技能后，符号表会过期，重跑 `python scripts/build.py` 更新
-- **符号表过期**：新增/修改技能后重跑 `python scripts/build.py` 更新符号表 + dag.yaml
-- **read_file 兜底**：路径外的 skill 用 read_file 加载，这是跨平台通用通道
+- **依赖缺失仅提醒**：requires_skills 引用的技能不存在时 build 只给提醒（不阻塞）
+- **安装 / 新增 / 修改技能后重跑 build**：符号表会过期，重跑 `python scripts/build.py` 更新
+
+> 详细用法、路径约定、概念模型见 `references/USAGE.md`（设计见 `references/DESIGN.md`）
