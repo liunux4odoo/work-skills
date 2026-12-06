@@ -160,25 +160,27 @@ python scripts/patterns.py
 
 ## 接入 agent 工作规则（让每个 agent 自动知道何时用技能）
 
-**目标**：目标 agent 的 `AGENTS.md`（或工作区/项目规则文件）里有一小段路由规则，让它接到任务时先判断"是否需要技能支持"，需要则加载 skill-runner 检索执行。
+**目标**：目标 agent 的 `AGENTS.md`（或工作区/项目规则文件）里有一小段路由规则，让它**接到任务后先查询可用技能，再决定是否使用**——不靠触发词示例枚举（那样要么覆盖不全、要么占用上下文），由查询机制实时反映全部技能。
 
-**手动拷贝模板**（触发词示例为静态版；动态版由 build 自动生成，见下）：
+**手动拷贝模板**（静态文本，一次接入永久有效，无需维护）：
 
 ```
 <!-- skill-runner-rule:start -->
 ## 技能路由（skill-runner）
 
-收到任务后先判断：是否需要专业能力支持（画图/文档/PDF/OCR/记忆检索/多智能体编排等）？
-- 需要 → 加载 skill-runner（Skill 工具按 skill-runner 加载；不在技能列表则 read_file <skill-runner 安装路径>/SKILL.md）→ 运行 lookup（python <skill-runner 安装路径>/scripts/lookup.py "任务描述"）检索 → 命中按该技能执行；未命中按常规方式或询问用户是否创建
-- 不需要 → 直接执行，不强行加载
+接到任务后，先运行可用技能查询（lookup），根据查询结果决定是否使用技能：
+- 查询: python <skill-runner 安装路径>/scripts/lookup.py "任务描述"（技能不在列表时先用 read_file <skill-runner 安装路径>/SKILL.md 了解用法）
+- 有直接命中（direct）→ 按该技能执行
+- 有推荐（recommended）→ 视情况选用或询问用户
+- 无命中 → 按常规方式直接执行（如反复无命中可询问用户是否创建技能）
 <!-- skill-runner-rule:end -->
 ```
 
-**自动生成 + 维护**（触发词根据当前全部技能的中文 tags 去重动态生成，不硬编码）：
+**自动写入**（模板本身静态，不需要触发词维护；只在未接入/版本变化时提示）：
 
 - `python scripts/build.py` 结束后自动检查**调用时工作目录**（非技能安装目录）的 `AGENTS.md`：
-  - 已接入且最新 → 静默
-  - 未接入 / 触发词过期 → 按模式处理（见下）
+  - 已接入且为最新版本 → 静默
+  - 未接入 / 版本变化 → 按模式处理（见下）
 - 模式与目标文件在 `<数据根>/config.json` 的 `rule_sync` 字段维护（`python scripts/config.py rule` 管理）：
   - `--mode ask`（默认）→ 只提示，用户确认后运行 `python scripts/config.py rule --apply` 写入/更新
   - `--mode auto` → 自动写入/更新（写入前备份为 `<文件>.bak`）

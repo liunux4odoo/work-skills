@@ -1,78 +1,39 @@
 #!/usr/bin/env python3
 """skill-runner 技能路由规则同步：生成/检查/写入 AGENTS.md 接入块。
 
-规则块由 <!-- skill-runner-rule:start/end --> 标记包裹，可安全重复写入/更新。
-触发条件（中文 tags）由 build 后从符号表动态生成，不硬编码。
+规则为静态 lookup-first 协议（先查询可用技能再决定），不含触发词示例——
+覆盖范围由查询机制保证（实时反映全部技能），无需动态维护。
 
 状态（data/config.json 的 rule_sync 字段）:
   mode: ask(默认,每次提示) / auto(自动写入) / off(不更新)
   file: 目标规则文件（相对 cwd 或绝对），默认 AGENTS.md
 """
 
-import json
 import shutil
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common import get_data_root, get_skill_dir, has_cjk, load_config
+from common import get_skill_dir, load_config
 
 RULE_START = "<!-- skill-runner-rule:start -->"
 RULE_END = "<!-- skill-runner-rule:end -->"
 DEFAULT_FILE = "AGENTS.md"
 DEFAULT_MODE = "ask"
-MAX_TRIGGER_LEN = 60  # 触发词列表最长字符数（过长截断 + "等"）
 
 
-def load_symbols() -> dict:
-    p = get_data_root() / "symbols.json"
-    if not p.exists():
-        return {}
-    try:
-        return json.loads(p.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, OSError):
-        return {}
-
-
-def collect_trigger_words(symbols: dict) -> list[str]:
-    """收集全部技能的中文 tags，去重保序。"""
-    words: list[str] = []
-    seen: set[str] = set()
-    for name, meta in symbols.items():
-        if name == "_meta":
-            continue
-        for t in meta.get("tags", []) or []:
-            if has_cjk(t) and t not in seen:
-                seen.add(t)
-                words.append(t)
-    return words
-
-
-def _shorten(words: list[str]) -> str:
-    """触发词列表太长时截断，末尾加 '等'。"""
-    joined = "、".join(words)
-    if len(joined) <= MAX_TRIGGER_LEN:
-        return joined
-    acc = ""
-    for w in words:
-        if acc and len(acc) + 1 + len(w) > MAX_TRIGGER_LEN:
-            break
-        acc = f"{acc}、{w}" if acc else w
-    return acc + "等"
-
-
-def build_rule_text(symbols: dict) -> str:
-    """生成完整规则块（含标记）。触发词从符号表动态生成。"""
+def build_rule_text() -> str:
+    """生成静态 lookup-first 接入规则块（含标记）。仅路径部分随安装位置生成。"""
     skill_dir = get_skill_dir()
-    words = collect_trigger_words(symbols)
-    triggers = _shorten(words) if words else "画图/文档/PDF/OCR/记忆检索/多智能体编排等"
     lines = [
         RULE_START,
         "## 技能路由（skill-runner）",
         "",
-        f"收到任务后先判断：是否需要专业能力支持（{triggers}）？",
-        f"- 需要 → 加载 skill-runner（Skill 工具按 skill-runner 加载；不在技能列表则 read_file {skill_dir}/SKILL.md）→ 运行 lookup（python {skill_dir}/scripts/lookup.py \"任务描述\"）检索 → 命中按该技能执行；未命中按常规方式或询问用户是否创建",
-        "- 不需要 → 直接执行，不强行加载",
+        "接到任务后，先运行可用技能查询（lookup），根据查询结果决定是否使用技能：",
+        f"- 查询: python {skill_dir}/scripts/lookup.py \"任务描述\"（技能不在列表时先用 read_file {skill_dir}/SKILL.md 了解用法）",
+        "- 有直接命中（direct）→ 按该技能执行",
+        "- 有推荐（recommended）→ 视情况选用或询问用户",
+        "- 无命中 → 按常规方式直接执行（如反复无命中可询问用户是否创建技能）",
         RULE_END,
     ]
     return "\n".join(lines) + "\n"
@@ -110,27 +71,24 @@ def _write(target: Path, old_text: str, old_block: str, new_block: str, exists: 
 
 
 def check_and_sync() -> None:
-    """build 结束后调用：按 mode 检查/写入/提示。"""
+    """build 结束后调用：按 mode 检查/写入/提示。规则为静态文本，接入后永久静默。"""
     cfg = (load_config().get("rule_sync") or {})
     mode = cfg.get("mode") or DEFAULT_MODE
     if mode == "off":
         return
-    symbols = load_symbols()
-    if not symbols:
-        return
-    new_block = build_rule_text(symbols)
+    new_block = build_rule_text()
     target = target_path()
     exists = target.exists()
     old_text = target.read_text(encoding="utf-8") if exists else ""
     old_block = current_rule_block(old_text)
     if old_block.strip() == new_block.strip():
-        return  # 已是最新，静默（strip 消除尾部换行差异）
+        return  # 已接入且为最新版本，静默
     if mode == "auto":
         _write(target, old_text, old_block, new_block, exists)
         print(f"[rule] 已自动{'更新' if old_block else '写入'}技能路由规则: {target}")
     else:  # ask
         if old_block:
-            print(f"[rule] 技能路由规则可更新（技能/触发词变化）: {target}")
+            print(f"[rule] 技能路由规则可更新（skill-runner 版本变化）: {target}")
         else:
             print(f"[rule] {target} 未接入技能路由规则。运行 `python {Path(__file__).resolve().parent / 'config.py'} rule --apply` 写入（或设 --mode auto/off）")
         for line in new_block.splitlines():
@@ -139,11 +97,7 @@ def check_and_sync() -> None:
 
 def apply_rule() -> int:
     """强制写入/更新规则文件（用户确认后调用）。"""
-    symbols = load_symbols()
-    if not symbols:
-        print("[error] 符号表不存在，请先运行 build.py")
-        return 1
-    new_block = build_rule_text(symbols)
+    new_block = build_rule_text()
     target = target_path()
     exists = target.exists()
     old_text = target.read_text(encoding="utf-8") if exists else ""
@@ -156,7 +110,5 @@ def apply_rule() -> int:
 
 if __name__ == "__main__":
     # 手动查看当前生成的规则文本（不写入）
-    s = load_symbols()
-    if s:
-        print(build_rule_text(s))
+    print(build_rule_text())
     sys.exit(0)
