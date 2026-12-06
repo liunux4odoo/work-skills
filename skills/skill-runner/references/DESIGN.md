@@ -311,7 +311,8 @@ agent **实际使用技能后**写回使用情况（lookup 只自动记"命中" 
 - 命名已定：**skill-runner**（目录 `skills/skill-runner/`）
 - 库的示例条目（research / report-writing / docx-generation / file-ops）放库仓库，不内置
 - 现有 8 个自建 skill 的中文检索元数据已由 metadata.extra.json 提供（不改原技能）；内容可随时调整
+- **多实例隔离**：同一用户下多个 agent（work / QA）共享默认数据根 `~/.local/share/skill-runner/`，会互相覆盖符号表——已支持 `SKILL_RUNNER_DATA_ROOT` 环境变量优先；work 副本 SKILL.md 已标注专用数据根 `/data/ai_work/qwenpaw-data/workspaces/work/.skill-runner`，且各实例各自维护自己的 metadata.extra.json
 - 首批业务 skill 由试点阶段从真实任务沉淀
-- git commit 时机：用户不着急，等验收后单独提交
+- git commit 时机：skill-runner 已提交（1064976 + 2e1a8f9），遗留未提交改动（qwenpaw-multiagent-team/SKILL.md、md-for-ppt/）不动
 - 平台兼容：数据根用 common.py 跨平台获取（Windows APPDATA），frontmatter 用 PyYAML 解析；整体目标平台未验证 Windows
 - 旧编译产物（skills/symbols.json、skills/dag.yaml）已删除（曾移入 .trash-skill-runner/ 后按用户要求直接删除）
