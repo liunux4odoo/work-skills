@@ -158,6 +158,34 @@ python scripts/patterns.py
 - 自动 build 后若提示"有提醒项需你配合处理"（如依赖缺失、frontmatter 格式问题），请处理后手动重跑 `python scripts/build.py` 更新符号表
 - 自动 build 后若提示"部分技能缺少中文检索元信息"：符号表已更新可用，但中文检索可能 miss——可在 `<数据根>/metadata.extra.json` 给对应技能补充中文 `tags`/`aliases`/`description_zh` 后重跑 build 增强检索（不改原技能）
 
+## 接入 agent 工作规则（让每个 agent 自动知道何时用技能）
+
+**目标**：目标 agent 的 `AGENTS.md`（或工作区/项目规则文件）里有一小段路由规则，让它接到任务时先判断"是否需要技能支持"，需要则加载 skill-runner 检索执行。
+
+**手动拷贝模板**（触发词示例为静态版；动态版由 build 自动生成，见下）：
+
+```
+<!-- skill-runner-rule:start -->
+## 技能路由（skill-runner）
+
+收到任务后先判断：是否需要专业能力支持（画图/文档/PDF/OCR/记忆检索/多智能体编排等）？
+- 需要 → 加载 skill-runner（Skill 工具按 skill-runner 加载；不在技能列表则 read_file <skill-runner 安装路径>/SKILL.md）→ 运行 lookup（python <skill-runner 安装路径>/scripts/lookup.py "任务描述"）检索 → 命中按该技能执行；未命中按常规方式或询问用户是否创建
+- 不需要 → 直接执行，不强行加载
+<!-- skill-runner-rule:end -->
+```
+
+**自动生成 + 维护**（触发词根据当前全部技能的中文 tags 去重动态生成，不硬编码）：
+
+- `python scripts/build.py` 结束后自动检查**调用时工作目录**（非技能安装目录）的 `AGENTS.md`：
+  - 已接入且最新 → 静默
+  - 未接入 / 触发词过期 → 按模式处理（见下）
+- 模式与目标文件在 `<数据根>/config.json` 的 `rule_sync` 字段维护（`python scripts/config.py rule` 管理）：
+  - `--mode ask`（默认）→ 只提示，用户确认后运行 `python scripts/config.py rule --apply` 写入/更新
+  - `--mode auto` → 自动写入/更新（写入前备份为 `<文件>.bak`）
+  - `--mode off` → 完全不更新（用户可能已把规则写到了别的位置）
+  - `--file <路径>` → 指定要维护的规则文件（相对 cwd 或绝对），默认 `AGENTS.md`
+- 规则块由 `<!-- skill-runner-rule:start/end -->` 标记包裹，重复写入不会堆积，更新时原位替换
+
 ## 快速开始
 
 1. 生成符号表：`python scripts/build.py`（输出到本技能目录下 `data/`）

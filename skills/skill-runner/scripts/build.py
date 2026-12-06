@@ -233,6 +233,10 @@ def main() -> int:
             print(f"  [err] {e}")
         return 1
     print("校验: 通过 ✅（提醒项不阻塞）")
+
+    # 技能路由规则同步检查（默认检查调用 build 时工作目录的 AGENTS.md，非技能安装目录）
+    import rule  # noqa: PLC0415 -- 延迟导入避免 build 其它分支被 rule 阻塞
+    rule.check_and_sync()
     return 0
 
 
