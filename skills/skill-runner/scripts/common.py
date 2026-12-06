@@ -14,10 +14,14 @@ FRONTMATTER_RE = re.compile(r"^---\s*\n(.*?)\n---", re.DOTALL)
 def get_data_root() -> Path:
     """skill-runner 数据根（跨平台目录自动获取）。
 
+    优先环境变量 SKILL_RUNNER_DATA_ROOT（多 agent 实例隔离用，如 work 与 QA 分开）；
     POSIX: $XDG_DATA_HOME/skill-runner/，默认 ~/.local/share/skill-runner/
     Windows: %APPDATA%/skill-runner/（Roaming AppData）
     编译产物（symbols.json / dag.yaml / usage.jsonl）、自动生成技能、trash 都在此。
     """
+    override = os.environ.get("SKILL_RUNNER_DATA_ROOT")
+    if override:
+        return Path(override)
     if sys.platform == "win32":
         base = os.environ.get("APPDATA") or str(Path.home() / "AppData" / "Roaming")
     else:
