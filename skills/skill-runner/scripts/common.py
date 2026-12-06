@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """skill-runner 公共路径与工具函数（跨平台）。"""
 
+import json
 import os
 import re
 import sys
@@ -12,21 +13,16 @@ FRONTMATTER_RE = re.compile(r"^---\s*\n(.*?)\n---", re.DOTALL)
 
 
 def get_data_root() -> Path:
-    """skill-runner 数据根（跨平台目录自动获取）。
+    """skill-runner 数据根（默认安装目录下 data/，多实例天然隔离）。
 
-    优先环境变量 SKILL_RUNNER_DATA_ROOT（多 agent 实例隔离用，如 work 与 QA 分开）；
-    POSIX: $XDG_DATA_HOME/skill-runner/，默认 ~/.local/share/skill-runner/
-    Windows: %APPDATA%/skill-runner/（Roaming AppData）
+    - 默认：<skill-runner 安装目录>/data/（每个副本自带，复制目录即完整迁移）
+    - 环境变量 SKILL_RUNNER_DATA_ROOT 可显式覆盖（极少场景，如共享副本但分开数据）
     编译产物（symbols.json / dag.yaml / usage.jsonl）、自动生成技能、trash 都在此。
     """
     override = os.environ.get("SKILL_RUNNER_DATA_ROOT")
     if override:
         return Path(override)
-    if sys.platform == "win32":
-        base = os.environ.get("APPDATA") or str(Path.home() / "AppData" / "Roaming")
-    else:
-        base = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
-    return Path(base) / "skill-runner"
+    return get_skill_dir() / "data"
 
 
 def get_generated_skills_dir() -> Path:
@@ -54,8 +50,39 @@ def get_symbols_path() -> Path:
 
 
 def get_extra_meta_path() -> Path:
-    """检索元数据补充表（caller 维护，不改原技能）。随技能走，默认在 skill-runner 目录下。"""
-    return get_skill_dir() / "metadata.extra.json"
+    """检索元数据补充表（实例配置，caller 维护，不改原技能）。在数据根下。"""
+    return get_data_root() / "metadata.extra.json"
+
+
+def get_config_path() -> Path:
+    """扫描配置文件（实例配置）。在数据根下。"""
+    return get_data_root() / "config.json"
+
+
+def load_config() -> dict:
+    """读取扫描配置（lib_dirs 等）。不存在/损坏返回默认 {}。"""
+    cfg_path = get_config_path()
+    if not cfg_path.exists():
+        return {}
+    try:
+        data = json.loads(cfg_path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError):
+        print(f"[warn] config.json 解析失败: {cfg_path}")
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def save_config(cfg: dict) -> None:
+    """写入扫描配置（确保数据根存在）。"""
+    get_data_root().mkdir(parents=True, exist_ok=True)
+    get_config_path().write_text(
+        json.dumps(cfg, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
+
+
+def get_config_lib_dirs() -> list[str]:
+    """从 config.json 读取额外技能目录列表。"""
+    return list(load_config().get("lib_dirs", []) or [])
 
 
 def _yaml_to_basic(v):

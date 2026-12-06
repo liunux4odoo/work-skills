@@ -3,31 +3,38 @@
 
 扫描范围（默认）:
   1. 原位技能根（skill-runner 所在目录的父目录，用户主动维护的技能）
-  2. XDG 生成目录（$XDG_DATA_HOME/skill-runner/skills/，自动生成的技能）
-  3. --lib-dir 显式追加的库目录
+  2. 数据根生成目录（<数据根>/skills/，自动生成的技能）
+  3. 额外技能目录（config.json 的 lib_dirs，可用 config.py 管理；--lib-dir 临时追加）
 
-检索元数据补充: metadata.extra.json（默认 skill-runner 目录下，--extra 可覆盖）
+检索元数据补充: <数据根>/metadata.extra.json（实例配置，--extra 可覆盖）
   caller 维护中英文 tags/aliases/description_zh，build 时合并进符号表——不改原技能。
+  首次运行时若无此文件，自动从 templates/metadata.extra.example.json 初始化。
 
-输出（默认）: $XDG_DATA_HOME/skill-runner/ 下的 symbols.json + dag.yaml
+输出（默认）: <数据根>/ 下的 symbols.json + dag.yaml
+  数据根默认 <skill-runner 安装目录>/data/（多实例天然隔离）；SKILL_RUNNER_DATA_ROOT 可覆盖
   --out 可覆盖输出位置（此时 lookup 需用 --symbols 指定对应符号表）
 
 用法:
     python build.py
-    python build.py --lib-dir /path/to/lib
+    python config.py add /path/to/lib     # 先登记额外目录
+    python build.py --lib-dir /tmp        # 或临时追加
     python build.py --out /tmp
 """
 
 import argparse
 import datetime
 import json
+import shutil
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import (
+    get_config_lib_dirs,
+    get_data_root,
     get_extra_meta_path,
     get_generated_skills_dir,
+    get_skill_dir,
     get_skill_root,
     parse_frontmatter,
     scan_skill_mds,
@@ -50,18 +57,31 @@ def load_extra_meta(path: Path | None) -> dict:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="skill-runner build")
-    ap.add_argument("--lib-dir", nargs="*", default=[], help="额外库目录")
-    ap.add_argument("--out", default=None, help="输出目录（默认 $XDG_DATA_HOME/skill-runner/）")
-    ap.add_argument("--extra", default=None, help="检索元数据补充表路径（默认 skill-runner/metadata.extra.json）")
+    ap.add_argument("--lib-dir", nargs="*", default=[], help="额外库目录（临时追加，持久配置用 config.py）")
+    ap.add_argument("--out", default=None, help="输出目录（默认 <数据根>/，即安装目录 data/）")
+    ap.add_argument("--extra", default=None, help="检索元数据补充表路径（默认 <数据根>/metadata.extra.json）")
     args = ap.parse_args()
 
-    skill_mds = [(name, path) for name, path in sorted(scan_skill_mds(args.lib_dir).items())]
+    # 确保数据根存在；首次运行时从模板初始化检索元数据
+    data_root = get_data_root()
+    data_root.mkdir(parents=True, exist_ok=True)
+    extra_meta_path = get_extra_meta_path()
+    if not extra_meta_path.exists():
+        example = get_skill_dir() / "templates" / "metadata.extra.example.json"
+        if example.exists():
+            shutil.copyfile(example, extra_meta_path)
+            print(f"[init] 已从模板初始化检索元数据: {extra_meta_path}")
+
+    # 扫描范围 = 原位 + 生成目录 + config lib_dirs + --lib-dir 临时追加
+    lib_dirs = get_config_lib_dirs()
+    lib_dirs = list(dict.fromkeys(lib_dirs + list(args.lib_dir or [])))
+    skill_mds = [(name, path) for name, path in sorted(scan_skill_mds(lib_dirs).items())]
 
     if not skill_mds:
         print("[warn] 未发现任何技能")
         return 0
 
-    extra_meta = load_extra_meta(Path(args.extra) if args.extra else get_extra_meta_path())
+    extra_meta = load_extra_meta(Path(args.extra) if args.extra else extra_meta_path)
 
     symbols: dict[str, dict] = {}
     errors: list[str] = []
@@ -146,8 +166,8 @@ def main() -> int:
     if cycle:
         errors.append(cycle)
 
-    # 输出（默认 XDG 数据根）
-    out_dir = Path(args.out) if args.out else get_generated_skills_dir().parent
+    # 输出（默认数据根）
+    out_dir = Path(args.out) if args.out else get_data_root()
     out_dir.mkdir(parents=True, exist_ok=True)
     symbols_path = out_dir / "symbols.json"
     payload = {"_meta": {"generated_at": datetime.datetime.now().isoformat(timespec="seconds"),
@@ -166,7 +186,7 @@ def main() -> int:
     dag_path.write_text("\n".join(dag_lines) + "\n", encoding="utf-8")
 
     print(f"扫描技能: {len(symbols)} 个（含生成 {sum(1 for m in symbols.values() if m['generated'])} 个）")
-    print(f"扫描根: {get_skill_root()} + {get_generated_skills_dir()}" + (f" + {' '.join(args.lib_dir)}" if args.lib_dir else ""))
+    print(f"扫描根: {get_skill_root()} + {get_generated_skills_dir()}" + (f" + {' '.join(lib_dirs)}" if lib_dirs else ""))
     if extra_meta:
         print(f"检索元数据补充: {extra_meta.keys() if hasattr(extra_meta, 'keys') else '?'} 已合并")
     print(f"符号表: {symbols_path}")

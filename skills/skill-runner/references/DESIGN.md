@@ -40,10 +40,10 @@
 skills-root/                      ← 技能根目录（用户主动安装/维护的技能）
 ├── skill-runner/                 ← 元技能 = 最小运行核心
 │   ├── SKILL.md                  ← 执行协议 + 创建指导 + 确认硬规则 + 复盘信号
-│   ├── metadata.extra.json       ← 检索元数据补充表（caller 维护，不改原技能）
 │   ├── scripts/
-│   │   ├── common.py             ← 公共路径/工具（跨平台 XDG 目录 + PyYAML frontmatter 解析）
+│   │   ├── common.py             ← 公共路径/工具（数据根解析 + PyYAML frontmatter 解析 + config 读写）
 │   │   ├── build.py              ← 扫描 → 符号表 + dag.yaml + 校验（编译组件）
+│   │   ├── config.py             ← 额外技能目录 CRUD（list/add/remove/show）（维护组件）
 │   │   ├── lookup.py             ← 关键字检索：direct(1) + recommended(top-N)（路由组件）
 │   │   ├── browse.py             ← DAG 层级分页浏览：兜底检索，成本重（路由组件）
 │   │   ├── patterns.py           ← L1 依赖路径 + L2 关键字重复检测（优化组件）
@@ -52,12 +52,15 @@ skills-root/                      ← 技能根目录（用户主动安装/维�
 │   ├── references/
 │   │   └── DESIGN.md             ← 本文档（开发设计文档）
 │   └── templates/
-│       └── skill-template.md     ← 创建新 skill 的骨架（自定义字段版）
+│       ├── skill-template.md     ← 创建新 skill 的骨架（自定义字段版）
+│       └── metadata.extra.example.json ← 检索元数据模板（首次 build 初始化用）
 ├── <专精 skill>/                 ← 库：原子能力（叶子）
 ├── <业务 skill>/                 ← 库：流程编排（组合节点）
 └── ...
 
-$XDG_DATA_HOME/skill-runner/      ← XDG 数据根（默认 ~/.local/share/skill-runner/）
+<skill-runner 安装目录>/data/     ← 数据根（每个副本自带，多实例天然隔离；SKILL_RUNNER_DATA_ROOT 可覆盖）
+├── config.json                   ← 扫描配置（lib_dirs 额外技能目录，config.py 管理）
+├── metadata.extra.json           ← 检索元数据补充表（实例配置，首次 build 从模板初始化）
 ├── skills/                       ← 自动生成技能（用户无明确指定时默认落盘位置）
 ├── symbols.json                  ← 编译产物：符号表（build.py 输出，lookup 读取）
 ├── dag.yaml                      ← 编译产物：依赖视图
@@ -121,12 +124,13 @@ tags: [<触发词>]                  # 检索关键词，业务术语优先
 
 **依赖完整性语义**（v0.2 修正）：requires_skills 引用不存在的技能 → **仅提醒，不阻塞**（skill 是帮助 caller 更高效完成任务的指南，不是强制依赖；agent 可能临时补能力或先建依赖）；**依赖环检测仍为硬错误**（结构性矛盾）。
 
-**零配置原则**：默认扫描本技能所在目录（父目录）——大部分情况 skill-runner 与其它技能装在同一技能根，无需任何配置；远程库用 `--lib-dir` 补。
+**零配置原则**：默认扫描本技能所在目录（父目录）——大部分情况 skill-runner 与其它技能装在同一技能根，无需任何配置；额外技能目录用 `config.py add` 持久登记（config.json），`--lib-dir` 临时追加。
 
-**输出与路径**（v0.2，XDG 化 + 跨平台）：
-- 编译产物默认输出到 `$XDG_DATA_HOME/skill-runner/`（`--out` 可覆盖）
-- 数据根跨平台自动获取：POSIX 用 XDG_DATA_HOME（默认 `~/.local/share`），Windows 用 `%APPDATA%`（common.py 一段脚本处理，不硬编码路径）
-- 自动生成技能默认落盘 `$XDG_DATA_HOME/skill-runner/skills/<name>/`（用户明确指定时放指定处）
+**输出与路径**（v0.3，数据根入副本 + 配置化）：
+- 数据根默认 = `<skill-runner 安装目录>/data/`（每个副本自带，多实例天然隔离；`SKILL_RUNNER_DATA_ROOT` 可显式覆盖，极少场景）
+- 编译产物默认输出到数据根（`--out` 可覆盖）
+- 数据根自动创建；检索元数据 `metadata.extra.json` 首次 build 从 `templates/metadata.extra.example.json` 初始化
+- 自动生成技能默认落盘 `<数据根>/skills/<name>/`（用户明确指定时放指定处）
 - 符号表带 `generated`（frontmatter 有 `generated_by`）/ `created` 字段，区分用户主动安装 vs 自动生成
 
 **检索元数据补充表**（v0.2，不改原技能）：
@@ -218,12 +222,12 @@ agent **实际使用技能后**写回使用情况（lookup 只自动记"命中" 
 清理自生成技能（用户无明确指定位置时产生的）：
 
 候选条件（全部满足）：
-1. 位于 XDG 生成目录（或 frontmatter 有 `generated_by: skill-runner`）
+1. 位于生成目录 `<数据根>/skills/`（或 frontmatter 有 `generated_by: skill-runner`）
 2. 无其它技能 `requires_skills` 引用它（不破坏依赖）
 3. `created` 早于阈值（默认 90 天）
 4. 最近阈值天数内未被 lookup direct 命中（读 `usage.jsonl`）
 
-删除方式：移到 `$XDG_DATA_HOME/skill-runner/trash/`（可恢复）；两步确认（dry-run 审阅 → yes 执行）；清理后提示重跑 build.py。
+删除方式：移到 `<数据根>/trash/`（可恢复）；两步确认（dry-run 审阅 → yes 执行）；清理后提示重跑 build.py。
 
 ## 6. 执行协议（SKILL.md 核心内容）
 
@@ -242,7 +246,7 @@ agent **实际使用技能后**写回使用情况（lookup 只自动记"命中" 
 **维护功能**（独立调用，不属于日常执行流程）：
 - build（更新符号表 + dag.yaml + 校验）
 - find-skills（发现候选）
-- 创建新技能（协议 + 模板，默认落盘 XDG 生成目录）
+- 创建新技能（协议 + 模板，默认落盘 `<数据根>/skills/`）
 - clean（清理自生成技能，两步确认移入 trash）
 - 重构（patterns.py 检测 → LLM 判断 → 用户拍板 → 抽取）
 
@@ -259,7 +263,7 @@ agent **实际使用技能后**写回使用情况（lookup 只自动记"命中" 
 2. 查重：lookup 检查是否已有类似技能 / find-skills 检查生态是否有现成
 3. 用 skill-template.md 骨架生成 SKILL.md（含自定义字段；自动填 generated_by/created）
 4. 校验：build.py 跑一遍（frontmatter 格式 / 依赖完整）
-5. 用户审阅确认 → 落盘到默认位置 $XDG_DATA_HOME/skill-runner/skills/<name>/（用户明确指定时放指定处）
+5. 用户审阅确认 → 落盘到默认位置 `<数据根>/skills/<name>/`（用户明确指定时放指定处）
 6. 重跑 build.py 更新符号表
 ```
 
@@ -301,7 +305,8 @@ agent **实际使用技能后**写回使用情况（lookup 只自动记"命中" 
 - [x] 阶段 0：设计定稿（本文档）
 - [x] 阶段 1：骨架落地——skill-template.md + build.py + lookup.py + patterns.py + SKILL.md
 - [x] 阶段 2：试跑验证——对 work-skills 现有 8 个自建 skill 生成符号表 + dag.yaml，验证自定义 frontmatter 兼容性
-- [x] 阶段 2.5：XDG 化 + clean——编译产物/自动生成技能迁到 $XDG_DATA_HOME/skill-runner/，新增 clean.py + usage 记录（v0.2）
+- [x] 阶段 2.5：数据根化 + clean——编译产物/自动生成技能集中管理，新增 clean.py + usage 记录（v0.2，当时用 XDG 根）
+- [x] 阶段 2.7：数据根入副本 + 额外目录配置——数据根默认 `<安装目录>/data/`（多实例天然隔离，替代 SKILL_RUNNER_DATA_ROOT 约定），新增 config.py（lib_dirs CRUD）+ config.json，metadata.extra.json 移入数据根并从模板初始化（v0.3）
 - [x] 阶段 2.6：检索元数据补充表 + record——metadata.extra.json（caller 维护中英文 tags/aliases/description_zh，不改原技能）、PyYAML frontmatter 解析、跨平台数据根、依赖缺失降级提醒、record.py 写回（含评价字段）
 - [ ] 阶段 3：试点——用一条真实业务（如调研→报告→docx）跑通全链路
 - [ ] 阶段 4：推广与迭代——跨平台适配、patterns 重构落地、复盘信号沉淀

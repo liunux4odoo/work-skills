@@ -108,7 +108,7 @@ python scripts/build.py
 
 流程：查重（lookup + find-skills）→ 用模板生成（自动填 generated_by/created）→ build.py 校验 → 用户确认 → 落盘 → 重跑 build.py
 
-**落盘位置（默认）**：`$XDG_DATA_HOME/skill-runner/skills/<技能名>/SKILL.md`（即 `~/.local/share/skill-runner/skills/`）——用户明确指定位置时才放指定处。这样原目录保持"用户主动安装/维护"的精简集，自动生成的技能独立管理、可定期清理。
+**落盘位置（默认）**：`<数据根>/skills/<技能名>/SKILL.md`（默认 `<skill-runner 安装目录>/data/skills/`）——用户明确指定位置时才放指定处。这样原目录保持"用户主动安装/维护"的精简集，自动生成的技能独立管理、可定期清理。
 
 ### 维护检索元数据（不改原技能）
 
@@ -134,10 +134,10 @@ python scripts/build.py
 
 ```bash
 python scripts/clean.py --dry-run          # 审阅候选（默认 90 天阈值）
-python scripts/clean.py --yes              # 确认执行（移入 $XDG_DATA_HOME/skill-runner/trash/）
+python scripts/clean.py --yes              # 确认执行（移入 <数据根>/trash/）
 ```
 
-候选条件：位于 XDG 生成目录 + 无技能依赖它 + 创建超 90 天 + 最近 90 天未被 lookup 直接命中。清理后重跑 build.py 更新符号表。
+候选条件：位于生成目录 + 无技能依赖它 + 创建超 90 天 + 最近 90 天未被 lookup 直接命中。清理后重跑 build.py 更新符号表。
 
 ### 重构
 
@@ -154,11 +154,11 @@ python scripts/patterns.py
 - 把整个 `skill-runner/` 目录放到目标 agent 的技能目录（如 QwenPaw 的 `skills/`、Claude 的 `.claude/skills/`、Codex 的 `.codex/skills/` 等），与其它技能同级
 - 平台扫描器加载 SKILL.md 后即可用；脚本不依赖 QwenPaw 特有机制，跨平台（read_file 为通用加载通道）
 - 首次使用前先 `python scripts/build.py` 生成符号表（本技能装在哪里，就扫描它父目录下的其它技能）
-- 需要自定义扫描范围时用 `--lib-dir` 追加库目录
+- 需要自定义扫描范围时：`python scripts/config.py add <目录>` 持久登记额外技能目录（list/add/remove 管理），或 `--lib-dir` 临时追加
 
 ## 快速开始
 
-1. 生成符号表：`python scripts/build.py`（输出到 `$XDG_DATA_HOME/skill-runner/`）
+1. 生成符号表：`python scripts/build.py`（输出到本技能目录下 `data/`）
 2. 测试检索：`python scripts/lookup.py "你的任务描述"`
 3. 正常使用：接到任务 → 检索路由 → 决策 → 执行
 
@@ -166,10 +166,12 @@ python scripts/patterns.py
 
 | 内容 | 位置 |
 |---|---|
-| 编译产物（symbols.json / dag.yaml / usage.jsonl） | `$XDG_DATA_HOME/skill-runner/`（默认 `~/.local/share/skill-runner/`） |
-| 自动生成技能（用户无明确指定时） | `$XDG_DATA_HOME/skill-runner/skills/<name>/` |
-| 清理回收站 | `$XDG_DATA_HOME/skill-runner/trash/` |
+| 编译产物（symbols.json / dag.yaml / usage.jsonl） | `<skill-runner 安装目录>/data/`（每个副本自带，多实例天然隔离；`SKILL_RUNNER_DATA_ROOT` 可显式覆盖） |
+| 检索元数据（metadata.extra.json）与扫描配置（config.json） | `<skill-runner 安装目录>/data/`（实例配置；首次 build 从 `templates/metadata.extra.example.json` 初始化） |
+| 自动生成技能（用户无明确指定时） | `<数据根>/skills/<name>/` |
+| 清理回收站 | `<数据根>/trash/` |
 | 用户主动安装/维护的技能 | 技能根（skill-runner 所在目录的父目录） |
+| 额外技能目录（想用但不常驻上下文的技能） | 任意位置，`python scripts/config.py add <目录>` 登记后 build 会扫描 |
 
 ## 注意事项
 

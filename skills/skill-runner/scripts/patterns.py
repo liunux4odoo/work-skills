@@ -6,7 +6,7 @@ caller-first: 脚本先筛结构（L1 路径 / L2 关键字），LLM 后判语�
 L1 路径检测: 遍历 business skill 的 requires_skills 序列，找公共子序列（n-gram 计数）
 L2 关键字检测: 解析正文"步骤N：xxx"的步骤名关键词，找重复步骤模式
 
-扫描范围: 原位技能根 + XDG 生成目录 + --lib-dir（与 build.py 共享 common.scan_skill_mds）
+扫描范围: 原位技能根 + 生成目录 + 额外库目录（与 build.py 共享 common.scan_skill_mds）
 
 用法:
     python patterns.py

@@ -148,7 +148,7 @@ def main() -> int:
     ap.add_argument("--dir", choices=["down", "up", "both"], default="both", help="纵向方向（默认 both）")
     ap.add_argument("--depth", type=int, default=None, help="纵向深度限制（默认不限）")
     ap.add_argument("--lang", choices=["zh", "en"], default="zh", help="输出语言（默认 zh，缺失回退另一语言）")
-    ap.add_argument("--symbols", default=None, help="symbols.json 路径（默认 XDG 数据根）")
+    ap.add_argument("--symbols", default=None, help="symbols.json 路径（默认 <数据根>/symbols.json）")
     args = ap.parse_args()
 
     if args.symbols:

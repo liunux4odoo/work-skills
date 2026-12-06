@@ -51,5 +51,5 @@ created: <YYYY-MM-DD>
 <!--
 说明：
 - generated_by / created 仅自动生成时保留；手写技能可删除这两个字段。
-- 自动生成技能默认保存到 $XDG_DATA_HOME/skill-runner/skills/<name>/（用户明确指定时放指定位置）。
+- 自动生成技能默认保存到 <数据根>/skills/<name>/（默认 <skill-runner 安装目录>/data/skills/；用户明确指定时放指定位置）。
 -->

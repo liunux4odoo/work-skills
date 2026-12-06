@@ -4,7 +4,7 @@
 输入任务描述，匹配优先级:
     tags 精确（中英文，含字符集模糊）> name/aliases 精确 > description/description_zh/tags 关键词
 
-direct 命中时追加一条 kind=hit 的 usage 记录（$XDG_DATA_HOME/skill-runner/usage.jsonl），
+direct 命中时追加一条 kind=hit 的 usage 记录（<数据根>/usage.jsonl），
 实际使用后的写回请用 record.py（kind=used，含评价）。
 
 用法:
@@ -108,7 +108,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="skill-runner lookup")
     ap.add_argument("query", help="任务描述")
     ap.add_argument("--top", type=int, default=5, help="推荐数量（默认 5）")
-    ap.add_argument("--symbols", default=None, help="symbols.json 路径（默认 XDG 数据根）")
+    ap.add_argument("--symbols", default=None, help="symbols.json 路径（默认 <数据根>/symbols.json）")
     args = ap.parse_args()
 
     raw_query = args.query

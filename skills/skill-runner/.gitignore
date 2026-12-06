@@ -1,0 +1,4 @@
+# skill-runner 实例数据（每个副本自带，不进 git）
+data/
+__pycache__/
+*.pyc

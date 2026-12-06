@@ -2,12 +2,12 @@
 """skill-runner clean: 清理自生成技能（维护功能，独立调用）。
 
 候选条件（全部满足）:
-  1. 位于 XDG 生成目录（或 frontmatter 有 generated_by: skill-runner）
+  1. 位于生成目录（<数据根>/skills/，或 frontmatter 有 generated_by: skill-runner）
   2. 无其它技能 requires_skills 引用它
   3. created 早于 --days 天（默认 90）
   4. 最近 --days 天内未被 lookup direct 命中（读 usage.jsonl）
 
-删除方式: 移到 $XDG_DATA_HOME/skill-runner/trash/（不永久删除）
+删除方式: 移到 <数据根>/trash/（不永久删除）
 两步确认: 先 --dry-run 审阅，再 --yes 执行
 
 用法:
