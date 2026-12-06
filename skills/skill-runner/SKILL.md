@@ -155,7 +155,7 @@ python scripts/patterns.py
 - 平台扫描器加载 SKILL.md 后即可用；脚本不依赖 QwenPaw 特有机制，跨平台（read_file 为通用加载通道）
 - 首次使用前先 `python scripts/build.py` 生成符号表（本技能装在哪里，就扫描它父目录下的其它技能）
 - 需要自定义扫描范围时：`python scripts/config.py add <目录>` 持久登记额外技能目录（list/add/remove 管理，**add/remove 会自动重新 build**），或 `--lib-dir` 临时追加
-- **同名技能覆盖规则**：扫描源按固定顺序 `.`（本技能安装目录，专精工具）→ `generated`（生成目录）→ 用户配置目录（共享池等），同名技能**后者覆盖前者**——用户自定义技能可覆盖安装的专精工具；build 发现同名会提醒"已采用哪个源"（`config.py show` 可查看完整扫描源顺序）
+- **扫描源顺序（同名覆盖）**：`python scripts/config.py show` / `order` 查看完整顺序，`order <项1> <项2> ...` 可重排。默认 `.`（技能根，本技能安装目录）→ `generated`（生成目录）→ 用户配置目录（共享池等），同名技能**后者覆盖前者**。不同场景可调整，如共享池（所有 agent 共用）前移时，单 agent 专用技能可覆盖池内同名技能；build 发现同名会提醒"已采用哪个源"
 - 自动 build 后若提示"有提醒项需你配合处理"（如依赖缺失、frontmatter 格式问题），请处理后手动重跑 `python scripts/build.py` 更新符号表
 - 自动 build 后若提示"部分技能缺少中文检索元信息"：符号表已更新可用，但中文检索可能 miss——可在 `<数据根>/metadata.extra.json` 给对应技能补充中文 `tags`/`aliases`/`description_zh` 后重跑 build 增强检索（不改原技能）
 
