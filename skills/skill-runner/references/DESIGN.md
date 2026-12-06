@@ -5,14 +5,14 @@
 
 ## 1. 定位与目标
 
-**skill-runner 是一门"以 skill 为积木的组合语言"的解释器。** 它把用户需求翻译成可执行的 skill 调用序列，让 agent 像 vibe coding 一样维护一个"技能程序"：专精工具 skill 是库（积木），业务过程 skill 是模块化函数（搭出的模块），元技能负责路由、执行、创建与重构。
+**skill-runner 是一门"以 skill 为积木的组合语言"的解释器。** 它把用户需求翻译成可执行的 skill 调用序列，让 agent 像 vibe coding 一样维护一个"技能程序"：专精工具 skill 是库（积木），业务过程 skill 是模块化函数（搭出的模块），元技能负责路由、执行、构成/创建与重构。
 
 **核心设计原则（对标 pi-agent）：元技能只维护最小运行核心，其它能力全部复用外部 agent 环境。**
 
 - 元技能 = 解释器：协议 + 脚本 + 模板资源，**零预装库、零内置工具技能**
 - 库（专精/业务 skill）、工具（find-skills / skill-hub）都是"旁边的技能"，按需加载
 - 执行 = 原 agent 用 Skill 工具 / read_file 兜底
-- 创建 = agent 写文件能力 + skill-template 骨架
+- 构成 = 复用已有 skills 编排（business skill 的默认路径）；创建 = agent 写文件能力 + skill-template 骨架（specialized 原子能力）——**先组合、组合不了才创建**
 
 **跨平台通用**：不只针对 QwenPaw，适用于所有支持 SKILL.md 约定的 agent（QwenPaw / Claude Code / Codex / Gemimi CLI 等）。脚本层纯文件系统操作，零平台依赖；执行层通过通用协议 + read_file 通道适配。
 
@@ -39,7 +39,7 @@
 ```
 skills-root/                      ← 技能根目录（用户主动安装/维护的技能）
 ├── skill-runner/                 ← 元技能 = 最小运行核心
-│   ├── SKILL.md                  ← 执行协议 + 创建指导 + 确认硬规则 + 复盘信号
+│   ├── SKILL.md                  ← 执行协议 + 构成/创建指导 + 确认硬规则 + 复盘信号
 │   ├── scripts/
 │   │   ├── common.py             ← 公共路径/工具（数据根解析 + PyYAML frontmatter 解析 + config 读写）
 │   │   ├── build.py              ← 扫描 → 符号表 + dag.yaml + 校验（编译组件）
@@ -53,7 +53,7 @@ skills-root/                      ← 技能根目录（用户主动安装/维�
 │   ├── references/
 │   │   └── DESIGN.md             ← 本文档（开发设计文档）
 │   └── templates/
-│       ├── skill-template.md     ← 创建新 skill 的骨架（自定义字段版）
+│       ├── skill-template.md     ← 构成/创建新 skill 的骨架（自定义字段版）
 │       └── metadata.extra.example.json ← 检索元数据模板（首次 build 初始化用）
 ├── <专精 skill>/                 ← 库：原子能力（叶子）
 ├── <业务 skill>/                 ← 库：流程编排（组合节点）
@@ -72,7 +72,7 @@ skills-root/                      ← 技能根目录（用户主动安装/维�
 **复用边界**：
 - skill-runner 自身只含 3 个脚本 + 1 个模板 + SKILL.md——无任何被调技能的内容拷贝
 - find-skills（发现）、skill-hub（安装维护）是**库成员**，不是元技能内置部分，按需加载调用
-- 创建新 skill 不单独建技能：协议指导 + agent 写文件能力 + skill-template 骨架
+- 构成/创建新 skill 不单独建技能：先复用现有 skills 编排（business），没有积木才由协议指导 + agent 写文件能力 + skill-template 骨架生成（specialized）
 
 ## 4. SKILL.md 约定（自定义 frontmatter）
 
@@ -149,7 +149,7 @@ tags: [<触发词>]                  # 检索关键词，业务术语优先
 决策: caller 自己决定
   有 direct → 直接用该 skill（内部组织由它自己负责，不展开函数体）
   无 direct → 从 recommended 选（或让用户选）
-  都不合适 → browse 兜底浏览 / find-skills 发现 / 创建新 skill（须用户同意）
+  都不合适 → browse 兜底浏览 / find-skills 发现 / 构成或创建 skill（须用户同意）
 ```
 
 匹配优先级：tags 精确（中英文，含字符集模糊）> name/aliases 精确 > description/description_zh/tags 关键词（英文 token + 中文 2-gram）。
@@ -183,7 +183,7 @@ tags: [<触发词>]                  # 检索关键词，业务术语优先
 - **L1 路径检测**：遍历所有 business skill 的 requires_skills 序列，做公共子序列检测（n-gram 计数 / 最长公共子序列）→ 输出重复调用路径候选
 - **L2 关键字检测**：解析正文步骤的关键词序列（步骤标题动词 + 调用 skill 名），做同样的子序列检测 → 输出语义重复但依赖不同的步骤模式候选
 
-输出候选（重复模式 + 出现的 skill 列表），交 LLM 判断值不值得抽取、怎么命名，用户拍板后走创建流程。
+输出候选（重复模式 + 出现的 skill 列表），交 LLM 判断值不值得抽取、怎么命名，用户拍板后走构成/创建流程。
 
 ### 5.4 patterns.py（优化组件）
 
@@ -195,7 +195,7 @@ tags: [<触发词>]                  # 检索关键词，业务术语优先
 - **L1 路径检测**：遍历所有 business skill 的 requires_skills 序列，做公共子序列检测（n-gram 计数 / 最长公共子序列）→ 输出重复调用路径候选
 - **L2 关键字检测**：解析正文步骤的关键词序列（步骤标题动词 + 调用 skill 名），做同样的子序列检测 → 输出语义重复但依赖不同的步骤模式候选
 
-输出候选（重复模式 + 出现的 skill 列表），交 LLM 判断值不值得抽取、怎么命名，用户拍板后走创建流程。
+输出候选（重复模式 + 出现的 skill 列表），交 LLM 判断值不值得抽取、怎么命名，用户拍板后走构成/创建流程。
 
 ### 5.5 record.py（统计组件）
 
@@ -257,10 +257,10 @@ agent **实际使用技能后**写回使用情况（lookup 只自动记"命中" 
 **日常执行流程**（任务驱动的线性路径）：
 
 ```
-需求 → lookup.py（direct + recommended）→ 不中 → browse.py（层级兜底）→ 仍无 → find-skills / 创建
+需求 → lookup.py（direct + recommended）→ 不中 → browse.py（层级兜底）→ 仍无 → find-skills / 构成 / 创建
   → direct 命中 → 直接用该 skill（内部组织由它自己负责）
   → 无 direct → caller 从 recommended 选 / 用户拍板
-  → 都不合适 → 维护功能：find-skills 发现 / 创建新 skill（须用户同意）
+  → 都不合适 → 维护功能：find-skills 发现 / 构成或创建 skill（须用户同意）
 执行时加载被调 skill 的优先级：
   已安装 → Skill 工具按名加载
   未安装/路径外 → read_file 读 SKILL.md → 按其说明执行（脚本用 SKILL.md 给的路径）
@@ -269,7 +269,7 @@ agent **实际使用技能后**写回使用情况（lookup 只自动记"命中" 
 **维护功能**（独立调用，不属于日常执行流程）：
 - build（更新符号表 + dag.yaml + 校验）
 - find-skills（发现候选）
-- 创建新技能（协议 + 模板，默认落盘 `<数据根>/skills/`）
+- 构成/创建新技能（先组合现有 skills 编排 business；没有积木才创建 specialized，默认落盘 `<数据根>/skills/`）
 - clean（清理自生成技能，两步确认移入 trash）
 - 重构（patterns.py 检测 → LLM 判断 → 用户拍板 → 抽取）
 
@@ -277,13 +277,13 @@ agent **实际使用技能后**写回使用情况（lookup 只自动记"命中" 
 
 **直接命中不展开函数体**：命中业务 skill 就直接调用它，内部如何组织子 skill 是它自己 SKILL.md 里写好的（AST 源码），caller 不需要干预。
 
-## 7. 创建流程（skill-creator 的协议化）
+## 7. 构成 / 创建流程（skill-creator 的协议化）
 
-不单独建技能，创建 = 协议 + 模板 + agent 能力：
+**先组合、组合不了才创建**：业务 skill 的默认路径是"构成"——复用已有 skills 编排（查重 + 声明 requires_skills + 编排步骤）；只有 specialized（不存在的原子能力）才需要真正"创建"。不单独建技能，构成 = 编排现有 skills + 声明依赖；创建 = 协议 + 模板 + agent 能力：
 
 ```
 1. 需求来源：用户/agent 要求，或历史会话复盘信号
-2. 查重：lookup 检查是否已有类似技能 / find-skills 检查生态是否有现成
+2. 查重：lookup 检查是否已有类似技能 / find-skills 检查生态是否有现成（能组合就先组合）
 3. 用 skill-template.md 骨架生成 SKILL.md（含自定义字段；自动填 generated_by/created）
 4. 校验：build.py 跑一遍（frontmatter 格式 / 依赖完整）
 5. 用户审阅确认 → 落盘到默认位置 `<数据根>/skills/<name>/`（用户明确指定时放指定处）
@@ -292,14 +292,15 @@ agent **实际使用技能后**写回使用情况（lookup 只自动记"命中" 
 
 **skill-creator vs find-skills 边界**：
 - find-skills = 发现 + 安装**现成**技能（回答"有没有现成的"）
-- 创建 = 生成**不存在**的 SKILL.md（回答"没有现成的，造一个"）
-- 二者互补不重叠。生态现成的 creator 技能大概率不支持自定义 frontmatter，所以主路径是协议 + 模板。
+- 构成 = 复用**现有** skills 编排成新业务技能（回答"把已有的接起来"）
+- 创建 = 生成**不存在**的 SKILL.md（回答"没有现成的，造一个"），主要指 specialized 原子能力
+- 三者互补不重叠。生态现成的 creator 技能大概率不支持自定义 frontmatter，所以主路径是协议 + 模板。
 
 ## 8. 确认硬规则（不可违反）
 
 - find-skills：只给候选建议，不自动安装
 - skill-hub：安装/卸载前列出目标 + 依赖链，用户确认后执行
-- 创建/重构抽取：只出建议/草案，用户拍板才落盘
+- 构成/创建/重构抽取：只出建议/草案，用户拍板才落盘
 - 复盘建议：只提一行建议，不自动执行
 
 ## 9. 任务后复盘（自学习信号）
@@ -308,9 +309,9 @@ agent **实际使用技能后**写回使用情况（lookup 只自动记"命中" 
 
 | 信号 | 含义 | 建议动作 |
 |---|---|---|
-| 符号表未命中 | 任务靠临时拼凑完成 | 创建新业务 skill |
+| 符号表未命中 | 任务靠临时拼凑完成 | 构成新业务 skill（组合现有 skills 编排） |
 | 重复模式 | 本次调用序列与既往任务高度相似 | 抽取模块 |
-| 能力缺口 | 某步无现成 skill、用了笨办法 | find-skills 找候选 / 创建 |
+| 能力缺口 | 某步无现成 skill、用了笨办法 | find-skills 找候选 / 构成 / 创建 |
 
 与 patterns.py 静态检测互补：静态抓"存量里的重复"，运行时抓"实际发生的重复"。
 

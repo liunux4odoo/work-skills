@@ -1,9 +1,9 @@
 ---
 name: skill-runner
-description: 技能组合语言解释器——把用户需求路由到正确的 skill 并驱动执行；维护技能程序（创建/重构/复盘）
+description: 技能组合语言解释器——把用户需求路由到正确的 skill 并驱动执行；维护技能程序（构成/创建/重构/复盘）
 type: business
 accepts: 任意需要组合多个技能完成的任务描述；也可接收"找技能/建技能/重构技能"类维护请求
-produces: 路由结果（直接命中 skill 或推荐列表）；执行指导；创建/重构建议（均需用户确认后落盘）
+produces: 路由结果（直接命中 skill 或推荐列表）；执行指导；构成/创建、重构建议（均需用户确认后落盘）
 requires_skills: []
 tags: [技能, skill, 路由, 组合, 编排, 检索]
 ---
@@ -27,7 +27,7 @@ python scripts/lookup.py "<任务描述>" --top 5
 - 有 direct → 直接用该 skill（内部如何组织子 skill 是它自己的事，不展开）
 - 无 direct → 从 recommended 选，或请用户拍板
 - 都不合适 / 想全局看一遍 → 兜底浏览 `scripts/browse.py`（层级概览 / `--level` 横向 / `--walk` 纵向，`--lang zh|en` 切换语言；用法见 `references/USAGE.md`「browse.py」）
-- 仍无合适 → 走下方"维护功能"（发现候选 / 创建新技能），**须用户同意**
+- 仍无合适 → 走下方"维护功能"（发现候选 / 构成或创建技能），**须用户同意**
 
 ### 步骤3：执行
 
@@ -44,7 +44,7 @@ python scripts/record.py <技能名> --rating 4 --note "中文检索命中，图
 
 ### 步骤4：复盘（可选，轻量）
 
-- 触发信号：符号表未命中 → 建议创建；调用序列与既往重复 → 建议抽取模块；能力缺口 → 建议发现/创建；evaluate.py 报告出现模型评分差异/低分/从未使用 → caller 自行评判（脚本不给建议）
+- 触发信号：符号表未命中 → 建议构成或创建；调用序列与既往重复 → 建议抽取模块；能力缺口 → 建议发现/构成/创建；evaluate.py 报告出现模型评分差异/低分/从未使用 → caller 自行评判（脚本不给建议）
 - 输出一行技能建议（不自动执行）
 
 ## 维护功能（单独调用，非日常流程）
@@ -53,7 +53,7 @@ python scripts/record.py <技能名> --rating 4 --note "中文检索命中，图
 |---|---|
 | 构建 / 更新索引 | `python scripts/build.py`（符号表 + dag.yaml + 校验报告） |
 | 发现候选 | 加载 find-skills（库技能）→ 候选列表（只给建议，不自动安装） |
-| 创建新技能 | 按 `references/skill-creation.md` 工作规则生成（查重 → 模板草案 → 沉淀三类要点 → **展示清单用户确认**（名称/描述/依赖含内置/要点/tags/type/场景）→ build 校验 → **独立性检查**（不依赖环境文件、依赖经 requires_skills 声明）→ **通用性检查**（少混项目内容，除非项目专用）→ **简洁检查**（细则入自身 references/）→ **用户确认保存** → 重跑 build）；保存到 generated 目录（`<数据根>/skills/<name>/` 即 data 实例内，**不安装**，build 自动发现） |
+| 构成 / 创建技能 | **先查现成积木：能组合就构成**（业务 skill=复用已有 skills 编排，核心是查重 + 声明 requires_skills + 编排步骤）；**没有积木才创建**（specialized=造不存在的原子能力）。流程按 `references/skill-creation.md` 工作规则（查重 → 模板草案 → 沉淀三类要点 → **展示清单用户确认**（名称/描述/依赖含内置/要点/tags/type/场景）→ build 校验 → **独立性检查**（不依赖环境文件、依赖经 requires_skills 声明）→ **通用性检查**（少混项目内容，除非项目专用）→ **简洁检查**（细则入自身 references/）→ **用户确认保存** → 重跑 build）；保存到 generated 目录（`<数据根>/skills/<name>/` 即 data 实例内，**不安装**，build 自动发现） |
 | 维护检索元数据 | 编辑 `<数据根>/metadata.extra.json`（aliases/tags/description_zh，不改原技能）→ 重跑 build |
 | 清理自生成技能 | `python scripts/clean.py --dry-run` 审阅候选 → `--yes` 确认（移入 trash，不永久删除）→ 重跑 build |
 | 重构 | `python scripts/patterns.py`（L1 依赖路径 + L2 步骤模式候选 → LLM 判断 → 用户拍板 → 抽取） |
@@ -78,7 +78,7 @@ python scripts/record.py <技能名> --rating 4 --note "中文检索命中，图
 
 ## 注意事项（硬规则）
 
-- **确认硬规则**：发现候选、安装、创建、重构抽取，一律先出建议/草案，**用户拍板才执行**——绝不自动落盘
+- **确认硬规则**：发现候选、安装、构成/创建、重构抽取，一律先出建议/草案，**用户拍板才执行**——绝不自动落盘
 - **不背库**：元技能不含任何技能内容；库（专精/业务 skill）都在旁边的技能目录，按需加载
 - **直接命中不展开**：命中业务 skill 直接调用，不替它编排内部子 skill
 - **依赖缺失仅提醒**：requires_skills 引用的技能不存在时 build 只给提醒（不阻塞）
