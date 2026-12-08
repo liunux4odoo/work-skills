@@ -2,7 +2,7 @@
 name: qwenpaw-multiagent-team
 description: QwenPaw 多智能体团队编排技能。整合 mu-multi-agent 编排方法论与 QwenPaw 内置协作工具（list_agents / chat_with_agent / submit_to_agent / spawn_subagent / check_agent_task），自动路由并行调研（spawn_subagent 分身）、跨专长协作（chat_with_agent 调真实 agent）、多版本生成与重要报告产出。适用于批量并行、跨领域协作、多角度分析、重要报告评审等场景。
 metadata:
-  version: "1.0.1"
+  version: "1.0.2"
   qwenpaw:
     emoji: "🤖"
     requires: {}
@@ -54,6 +54,7 @@ mu-multi-agent 说"派活一句话：谁+做什么"，**"谁"由本技能从两�
 - **携带项目规则**：委托任务涉及项目专属规则时，`chat_with_agent` / `submit_to_agent` 的 text 里**附带项目路径**，并明确请被委托 agent 读取该项目的 `AGENTS.md`（或项目规则文件）再行动——被委托 agent 与委托方共享文件系统，可按路径读取项目规则，领域差异由项目目录承载，不需要被委托 agent 记忆委托方偏好
 - **委托单向层级（v1.0.1）**：委托关系**单向**——业务/领域智能体 → 横切专长智能体（report-writer 报告撰写 / researcher 调研）；**专长智能体之间不互相委托**（防循环）。若确实需要专长间协作，先确认无环再派。
 - **委托方规则速查表**：横切专长智能体（report-writer 等）在 MEMORY.md 维护「委托方规则速查表」（委托方 → 项目目录路径），收到委托先查表定位项目规则再动手。
+- **交付目录（v1.0.2）**：被委托专长智能体完成工作后，**正式交付物（docx / xlsx / pptx / 报告终稿）优先写回委托方指定目录**——委托 text 带了保存路径就用该路径；只带了项目路径就按项目 `AGENTS.md` 约定的交付目录；都没有则先存自己 workspace 并返回路径说明。**过程文件（草稿/脚本/中间数据）留在自己 workspace**，不污染委托方主目录。
 - **后台长任务**：`submit_to_agent` 提交（默认预算 3600s），返回 `[TASK_ID]`+`[SESSION]` → `check_agent_task` 查询，**提交后至少等 30s，30-60s 间隔，不要频繁轮询**；外层 status `submitted→pending→running→finished`，finished 时看内层 `completed/failed`
 - **续聊**：真身通道复用会话必须带 `session_id`
 - **极简派活**：只传「谁+做什么」，禁止在派活时附加规则/输出要求/注意事项（mu-multi-agent IRON LAW）
