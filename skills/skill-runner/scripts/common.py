@@ -165,6 +165,7 @@ def scan_skill_mds(extra_dirs: list[str] | None = None) -> tuple[dict[str, Path]
       sources: {技能名: [有序来源 SKILL.md 路径...]}（len>1 表示发生过同名覆盖，供 build 提醒）
     """
     skill_dir = get_skill_dir()
+    meta_name = skill_dir.name  # 元技能自身名（如 skill-runner）：任何扫描源中的副本一律不收录
     found: dict[str, Path] = {}
     sources: dict[str, list[Path]] = {}
     for root in get_scan_roots(extra_dirs):
@@ -172,14 +173,16 @@ def scan_skill_mds(extra_dirs: list[str] | None = None) -> tuple[dict[str, Path]
             continue
         # 目录本身是技能（含 SKILL.md）→ 直接收录（单技能目录语义，适用于任意扫描源）
         if (root / "SKILL.md").exists():
+            if root.name == meta_name:
+                continue  # 排除元技能自身副本（单技能目录语义）
             found[root.name] = root / "SKILL.md"
             sources.setdefault(root.name, []).append(root / "SKILL.md")
             continue
         for child in sorted(root.iterdir()):
             if not child.is_dir() or child.name.startswith("."):
                 continue
-            if child.resolve() == skill_dir.resolve():
-                continue  # 排除 skill-runner 自身
+            if child.name == meta_name:
+                continue  # 排除元技能自身（任何扫描源的副本，如共享仓库里的同名目录）
             sk = child / "SKILL.md"
             if sk.exists():
                 found[child.name] = sk  # 后者覆盖前者（用户自定义可覆盖安装的专精工具）
