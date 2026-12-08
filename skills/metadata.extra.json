@@ -39,5 +39,10 @@
     "aliases": ["技能安装", "技能维护"],
     "tags": ["技能", "安装", "更新", "卸载", "注册表"],
     "description_zh": "从 URL 安装/更新/卸载技能，维护用户自定义的技能注册表"
+  },
+  "himalaya": {
+    "aliases": ["邮件", "邮箱", "收发邮件", "email"],
+    "tags": ["邮件", "邮箱", "email", "himalaya", "imap", "smtp", "收发", "草稿", "附件"],
+    "description_zh": "用 himalaya CLI 通过 IMAP/SMTP 收发邮件、列信/搜索/读信/下载附件、保存草稿（含附件）、移动/删除/标记邮件，支持多账户"
   }
 }
